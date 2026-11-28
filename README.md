@@ -6,6 +6,19 @@ MacBar sits cleanly in the **center of your macOS top menu bar** (automatically 
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <strong>Compact Menu-Bar Pill (24px, sits dead-center in the top bar or drags anywhere)</strong><br/><br/>
+  <img src="docs/screenshots/pill.png" alt="MacBar compact floating top-bar pill" width="352" />
+</p>
+
+| Liquid Glass (System HUD) | Frosted Glass (72% Opacity) | Developer Ports & Processes |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/liquid-glass.png" alt="MacBar Liquid Glass HUD" width="290" /> | <img src="docs/screenshots/frosted-glass.png" alt="MacBar Frosted Glass HUD" width="290" /> | <img src="docs/screenshots/dev-ports.png" alt="MacBar Dev Ports and Processes" width="290" /> |
+
+---
+
 ## What It Is
 
 MacBar is a standalone ~2 MB native Rust macOS utility designed for developers who want instant, glanceable system and dev-server visibility without opening Activity Monitor or Terminal:

@@ -39,6 +39,100 @@ const COLLAPSE_ANIM_MS: f64 = 220.0;
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 
+const SHOWCASE_TELEMETRY_JS: &str = r#"
+window.__macbarTelemetry && window.__macbarTelemetry({
+  timestamp_ms: 1732761600000,
+  hostname: "Mac-Studio",
+  os_version: "macOS 27.2",
+  uptime_secs: 304200,
+  cpu: {
+    brand: "Apple M4 Pro",
+    total_percent: 34.6,
+    core_count: 12,
+    per_core: [52, 46, 38, 61, 44, 29, 41, 35, 18, 22, 16, 14],
+    load_one: 2.48,
+    load_five: 2.12,
+    load_fifteen: 1.84
+  },
+  memory: {
+    total_bytes: 34359738368,
+    used_bytes: 20186346291,
+    available_bytes: 14173392077,
+    active_bytes: 11274289152,
+    wired_bytes: 4724464025,
+    compressed_bytes: 4187593114,
+    used_percent: 58.8,
+    swap_total_bytes: 4294967296,
+    swap_used_bytes: 536870912,
+    pressure: "Nominal"
+  },
+  disks: [
+    {
+      name: "Macintosh HD",
+      mount_point: "/",
+      fs_type: "apfs",
+      total_bytes: 1000000000000,
+      available_bytes: 612000000000,
+      used_bytes: 388000000000,
+      used_percent: 38.8,
+      is_removable: false
+    },
+    {
+      name: "Dev SSD",
+      mount_point: "/Volumes/DevSSD",
+      fs_type: "apfs",
+      total_bytes: 2000000000000,
+      available_bytes: 1420000000000,
+      used_bytes: 580000000000,
+      used_percent: 29.0,
+      is_removable: true
+    }
+  ],
+  disk_read_mbps: 42.8,
+  disk_write_mbps: 18.4,
+  network: {
+    interface_name: "en0",
+    local_ip: "192.168.1.42",
+    vpn_active: false,
+    rx_bytes_per_sec: 4820000,
+    tx_bytes_per_sec: 640000,
+    session_rx_bytes: 1480000000,
+    session_tx_bytes: 214000000
+  },
+  battery: null,
+  thermal: "Nominal",
+  top_cpu_processes: [
+    { pid: 4821, name: "rustc", cpu_percent: 21.4, memory_bytes: 1620000000 },
+    { pid: 3104, name: "node (next-server)", cpu_percent: 6.8, memory_bytes: 784000000 },
+    { pid: 2911, name: "OrbStack", cpu_percent: 4.2, memory_bytes: 1240000000 },
+    { pid: 5120, name: "vite", cpu_percent: 2.1, memory_bytes: 312000000 },
+    { pid: 1842, name: "postgres", cpu_percent: 1.4, memory_bytes: 420000000 }
+  ],
+  top_mem_processes: [
+    { pid: 4821, name: "rustc", cpu_percent: 21.4, memory_bytes: 1620000000 },
+    { pid: 2911, name: "OrbStack", cpu_percent: 4.2, memory_bytes: 1240000000 },
+    { pid: 3104, name: "node (next-server)", cpu_percent: 6.8, memory_bytes: 784000000 },
+    { pid: 1842, name: "postgres", cpu_percent: 1.4, memory_bytes: 420000000 },
+    { pid: 5120, name: "vite", cpu_percent: 2.1, memory_bytes: 312000000 }
+  ],
+  dev_ports: [
+    { port: 3000, pid: 3104, process: "next-server", bind_addr: "localhost", category: "JS/TS" },
+    { port: 5173, pid: 5120, process: "vite", bind_addr: "localhost", category: "JS/TS" },
+    { port: 5432, pid: 1842, process: "postgres", bind_addr: "localhost", category: "Postgres" },
+    { port: 6379, pid: 1905, process: "redis-server", bind_addr: "localhost", category: "Redis" },
+    { port: 8080, pid: 4990, process: "cargo-api", bind_addr: "localhost", category: "Rust" }
+  ],
+  dev_runtime: { docker_running: true, container_count: 3, runtime_name: "OrbStack" },
+  history: {
+    cpu: [18,22,25,21,28,35,42,38,31,29,34,46,52,48,41,37,33,39,44,40,36,32,35,38,34.6],
+    memory: [54,55,55,56,56,57,57,58,58,58,58.5,58.8],
+    net_down_kbps: [420,860,1240,2100,1850,3400,4900,4100,2600,3200,4500,5200,4820,3900,4600,4820],
+    net_up_kbps: [120,210,180,340,290,520,680,590,410,480,620,710,640,520,610,640],
+    disk_io_mbps: [12,24,18,45,62,48,38,54,61]
+  }
+});
+"#;
+
 #[derive(Debug)]
 enum UserEvent {
     Ipc(String),
@@ -99,9 +193,13 @@ fn main() {
     let self_test_dir: Option<String> = std::env::args()
         .skip_while(|a| a != "--self-test")
         .nth(1);
+    let screenshots_dir: Option<String> = std::env::args()
+        .skip_while(|a| a != "--screenshots")
+        .nth(1);
+    let automated_mode = self_test_dir.is_some() || screenshots_dir.is_some();
 
     // Ensure only one live MacBar instance runs at a time (prevents duplicate pills across login + manual open)
-    let _instance_lock = if self_test_dir.is_none() {
+    let _instance_lock = if !automated_mode {
         match acquire_single_instance_lock() {
             Some(lock) => Some(lock),
             None => {
@@ -194,7 +292,7 @@ fn main() {
         hover_exited_at: None,
     };
 
-    if cfg.pinned && self_test_dir.is_none() {
+    if cfg.pinned && !automated_mode {
         start_expand(ns_window_ptr, &webview, &cfg, &mut state);
     }
 
@@ -430,6 +528,58 @@ fn main() {
             Event::MainEventsCleared => {
                 // 0. Step the smooth 120Hz waterfall morph animation
                 step_morph_animation(ns_window_ptr, &webview, &cfg, &mut state);
+
+                // Showcase screenshot capture mode (`--screenshots <dir>`) for public README docs
+                if let Some(ref out_dir) = screenshots_dir {
+                    let elapsed = started_at.elapsed();
+                    if elapsed >= Duration::from_secs(10) {
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    if self_test_stage == 0 && webview_ready && elapsed >= Duration::from_millis(600) {
+                        cfg.theme = GlassTheme::Liquid;
+                        cfg.tone = GlassTone::Dark;
+                        cfg.opacity = 0.42;
+                        cfg.docked_top_center = true;
+                        refresh_chrome(ns_window_ptr, &cfg, &state);
+                        push_config(&webview, &cfg, false);
+                        let _ = webview.evaluate_script(SHOWCASE_TELEMETRY_JS);
+                        self_test_stage = 1;
+                    } else if self_test_stage == 1 && elapsed >= Duration::from_millis(1200) {
+                        let p = format!("{out_dir}/pill.png");
+                        let _ = macos::verify_transparency_and_dump_png(ns_window_ptr, &p);
+                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                        push_config(&webview, &cfg, true);
+                        self_test_stage = 2;
+                    } else if self_test_stage == 2 && state.anim.is_none() && elapsed >= Duration::from_millis(2100) {
+                        let p = format!("{out_dir}/liquid-glass.png");
+                        let _ = macos::verify_transparency_and_dump_png(ns_window_ptr, &p);
+                        // Switch to Dev & Ports tab
+                        let _ = webview.evaluate_script(
+                            "document.querySelector('.seg-btn[data-tab=\"dev\"]').click();",
+                        );
+                        self_test_stage = 3;
+                    } else if self_test_stage == 3 && elapsed >= Duration::from_millis(2700) {
+                        let p = format!("{out_dir}/dev-ports.png");
+                        let _ = macos::verify_transparency_and_dump_png(ns_window_ptr, &p);
+                        // Switch back to System tab + Frosted Glass theme (72% opacity)
+                        let _ = webview.evaluate_script(
+                            "document.querySelector('.seg-btn[data-tab=\"system\"]').click();",
+                        );
+                        cfg.theme = GlassTheme::Frosted;
+                        cfg.opacity = 0.72;
+                        refresh_chrome(ns_window_ptr, &cfg, &state);
+                        push_config(&webview, &cfg, true);
+                        self_test_stage = 4;
+                    } else if self_test_stage == 4 && elapsed >= Duration::from_millis(3400) {
+                        let p = format!("{out_dir}/frosted-glass.png");
+                        let _ = macos::verify_transparency_and_dump_png(ns_window_ptr, &p);
+                        eprintln!("SCREENSHOTS_DONE");
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    return;
+                }
 
                 // Automated live verification mode (`--self-test <dir>`)
                 if let Some(ref out_dir) = self_test_dir {
