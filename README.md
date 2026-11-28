@@ -26,7 +26,7 @@ MacBar is a standalone ~2 MB native Rust macOS utility designed for developers w
 - **Native macOS Glass Themes**: Uses macOS 26/27's native `NSGlassEffectView` (with automatic `NSVisualEffectView` vibrancy fallback on macOS 13–15), supporting both **Liquid Glass** and **Frosted Glass**, **Dark / Light** tones, and a live **Glass Opacity** slider (`0%–100%`).
 - **Top-Center Dock & 120Hz Drag Anywhere**: Centers inside the top menu bar (or neatly below a MacBook camera notch), drags smoothly anywhere across monitors at 120Hz, magnetically snaps back when dragged near top-center, and remembers its position across restarts.
 - **Smooth Waterfall Morph (+ Pin)**: Hover or click to smoothly expand (`290ms` quartic ease-out window morph + staggered top-to-bottom waterfall card cascade), or **Pin (`📌`)** open while watching builds.
-- **Always-On After Restart**: Installs to `/Applications/MacBar.app` with a macOS LaunchAgent (`~/Library/LaunchAgents/dev.macbar.app.plist`) and single-instance lock so it automatically starts at login with zero duplicate pills.
+- **Menu Bar Background Mode & Native Login Items**: Hide the floating pill anytime (`—` or `⌘W`) while MacBar stays running in the macOS Menu Bar with a crisp Retina status icon + live `CPU%` badge; register **Launch at Login** via Apple’s native macOS 13+ `SMAppService.mainApp` (displaying MacBar’s real Liquid Glass app icon in System Settings → Login Items) with single-instance lock protection.
 - **Developer Telemetry (100% Local)**:
   - **CPU**: Global `%`, live SVG sparkline, per-core live bar equalizer, `1m / 5m / 15m` load averages, chip model.
   - **Memory**: Activity Monitor–aligned Used / Total GB (`Active + Wired + Compressed` via `vm_stat`), Swap usage, and Memory Pressure badge (`Nominal` / `Elevated` / `Critical`).
@@ -74,7 +74,7 @@ This builds the optimized release binary, bundles `MacBar.app` with its app icon
 
 ```bash
 ./scripts/build_dmg.sh   # Creates MacBar.dmg
-./scripts/build_pkg.sh   # Creates MacBar-v0.2.0-<arch>.pkg
+./scripts/build_pkg.sh   # Creates MacBar-v0.2.1-<arch>.pkg
 ```
 
 ### Option 4: Run Directly from Source
@@ -105,10 +105,13 @@ Stops MacBar, disables and removes the LaunchAgent, and deletes `/Applications/M
 | **`Hover` / `Click`** button | Switch between Hover-to-expand and Click-only mode |
 | **`📌`** button | Pin the HUD open while monitoring builds |
 | **Opacity slider** (`0%–100%`) | Dial glass translucency live (also in Tray Menu presets) |
-| **`At Login: On / Off`** | Toggle automatic startup after macOS reboot/login |
+| **`—` / `⌘W`** | Hide floating pill to Menu Bar (live `CPU%` appears beside tray icon when `Menu Bar: On`) |
+| **`⌘Q` / `Alt+Q`** | Quit MacBar cleanly |
+| **`Menu Bar: On / Off`** | Choose whether closing/hiding keeps MacBar running in the Menu Bar |
+| **`At Login: On / Off`** | Toggle native `SMAppService` Launch at Login after macOS reboot/login |
 | **`Dev & Ports`** tab | Inspect local listening TCP ports, **Open ↗** in browser, or **Kill** stuck dev processes |
 | **`Copy Report`** | Copy a clean Markdown system snapshot to your clipboard |
-| **Menu bar tray icon** | Quick toggle, snap center, theme/tone/opacity presets, Launch at Login, or Quit |
+| **Menu bar tray icon** | Toggle HUD, Show/Hide Floating Pill, Snap Center, Glass/Opacity presets, Menu Bar mode, Launch at Login, or Quit |
 
 Settings are persisted automatically to `~/Library/Application Support/macbar/config.json`.
 

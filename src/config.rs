@@ -28,6 +28,10 @@ fn default_opacity() -> f64 {
     0.40
 }
 
+fn default_keep_running_in_menubar() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub theme: GlassTheme,
@@ -38,6 +42,12 @@ pub struct AppConfig {
     /// User-controlled glass opacity in `0.0..=1.0` (0.0 = crystal clear, 1.0 = rich smoked/matte).
     #[serde(default = "default_opacity")]
     pub opacity: f64,
+    /// When true, closing/hiding (`⌘W` or Hide button) keeps MacBar alive in the Menu Bar.
+    #[serde(default = "default_keep_running_in_menubar")]
+    pub keep_running_in_menubar: bool,
+    /// When true, the floating pill is hidden into the Menu Bar until shown again from the tray menu.
+    #[serde(default)]
+    pub pill_hidden: bool,
     /// Saved logical screen coordinates when user drags the pill freely.
     pub custom_x: Option<f64>,
     pub custom_y: Option<f64>,
@@ -53,6 +63,8 @@ impl Default for AppConfig {
             pinned: false,
             docked_top_center: true,
             opacity: default_opacity(),
+            keep_running_in_menubar: default_keep_running_in_menubar(),
+            pill_hidden: false,
             custom_x: None,
             custom_y: None,
             refresh_ms: 1000,

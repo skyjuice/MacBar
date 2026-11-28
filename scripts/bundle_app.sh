@@ -21,7 +21,7 @@ python3 - "$BASE_PNG" << 'PYEOF'
 import math, struct, sys, zlib
 
 out_path = sys.argv[1]
-size = 512
+size = 1024
 raw = bytearray()
 
 for y in range(size):
@@ -107,37 +107,16 @@ PYEOF
 for sz in 16 32 128 256 512; do
   sips -z $sz $sz "$BASE_PNG" --out "$ICON_TMP/icon_${sz}x${sz}.png" >/dev/null
   sz2=$((sz * 2))
-  sips -z $sz2 $sz2 "$BASE_PNG" --out "$ICON_TMP/icon_${sz}x${sz}@2x.png" >/dev/null
+  if [[ "$sz2" -eq 1024 ]]; then
+    cp "$BASE_PNG" "$ICON_TMP/icon_${sz}x${sz}@2x.png"
+  else
+    sips -z $sz2 $sz2 "$BASE_PNG" --out "$ICON_TMP/icon_${sz}x${sz}@2x.png" >/dev/null
+  fi
 done
 
-python3 - "$ICON_TMP" "$APP_DIR/Contents/Resources/AppIcon.icns" << 'PYICNS'
-import os, struct, sys
-
-iconset_dir, icns_out = sys.argv[1], sys.argv[2]
-# Standard Apple PNG-backed ICNS OSTypes
-entries = [
-    (b"icp4", "icon_16x16.png"),
-    (b"icp5", "icon_32x32.png"),
-    (b"icp6", "icon_32x32@2x.png"),
-    (b"ic07", "icon_128x128.png"),
-    (b"ic08", "icon_256x256.png"),
-    (b"ic09", "icon_512x512.png"),
-    (b"ic10", "icon_512x512@2x.png"),
-    (b"ic11", "icon_16x16@2x.png"),
-    (b"ic12", "icon_32x32@2x.png"),
-    (b"ic13", "icon_128x128@2x.png"),
-    (b"ic14", "icon_256x256@2x.png"),
-]
-chunks = []
-for ostype, fname in entries:
-    with open(os.path.join(iconset_dir, fname), "rb") as f:
-        data = f.read()
-    chunks.append(ostype + struct.pack(">I", len(data) + 8) + data)
-
-body = b"".join(chunks)
-with open(icns_out, "wb") as f:
-    f.write(b"icns" + struct.pack(">I", len(body) + 8) + body)
-PYICNS
+# Pack with Apple's official iconutil so every size (including 16x16 & 32x32 in System Settings → Login Items)
+# uses valid macOS ICNS chunk formats & TOC with zero decoding artifacts.
+/usr/bin/iconutil -c icns "$ICON_TMP" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 rm -rf "$ICON_TMP" "$BASE_PNG"
 
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
@@ -152,9 +131,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundleIdentifier</key>
   <string>dev.macbar.app</string>
   <key>CFBundleVersion</key>
-  <string>0.2.0</string>
+  <string>0.2.1</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.2.0</string>
+  <string>0.2.1</string>
   <key>CFBundleExecutable</key>
   <string>macbar</string>
   <key>CFBundleIconFile</key>

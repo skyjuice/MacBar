@@ -11,7 +11,7 @@ use std::os::unix::io::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize};
-use tao::event::{Event, StartCause};
+use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::macos::WindowExtMacOS;
 use tao::window::WindowBuilder;
@@ -150,6 +150,8 @@ enum IpcCommand {
     SetOpacity { opacity: f64, persist: bool },
     SetTrigger { mode: TriggerMode },
     SetAutostart { enabled: bool },
+    SetKeepRunningInMenubar { enabled: bool },
+    HideToMenubar,
     TogglePin,
     SnapTopCenter,
     OpenUrl { url: String },
@@ -190,6 +192,19 @@ struct WindowState {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--enable-autostart") {
+        match autostart::set_enabled(true) {
+            Ok(()) => {
+                println!("MacBar Launch at Login enabled.");
+                return;
+            }
+            Err(err) => {
+                eprintln!("Failed to enable MacBar Launch at Login: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let self_test_dir: Option<String> = std::env::args()
         .skip_while(|a| a != "--self-test")
         .nth(1);
@@ -279,7 +294,12 @@ fn main() {
     );
     macos::set_window_frame_top_left(ns_window_ptr, init_x, init_y, PILL_WIDTH, PILL_HEIGHT, false);
 
-    let (_tray_icon, autostart_menu_item) = setup_tray_icon(proxy.clone());
+    let tray_proxy = proxy.clone();
+    let mut tray_handles: Option<TrayHandles> = None;
+
+    if cfg.pill_hidden && cfg.keep_running_in_menubar && !automated_mode {
+        window.set_visible(false);
+    }
 
     let mut state = WindowState {
         expanded: false,
@@ -292,7 +312,7 @@ fn main() {
         hover_exited_at: None,
     };
 
-    if cfg.pinned && !automated_mode {
+    if cfg.pinned && !cfg.pill_hidden && !automated_mode {
         start_expand(ns_window_ptr, &webview, &cfg, &mut state);
     }
 
@@ -312,7 +332,42 @@ fn main() {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + tick);
 
         match event {
-            Event::NewEvents(StartCause::Init) => {}
+            Event::NewEvents(StartCause::Init) => {
+                // Create macOS NSStatusItem strictly AFTER NSApplication initializes in StartCause::Init
+                // and keep it owned inside this event loop closure so it NEVER vanishes!
+                if !automated_mode && tray_handles.is_none() {
+                    tray_handles = Some(setup_tray_icon(
+                        tray_proxy.clone(),
+                        cfg.keep_running_in_menubar,
+                        !cfg.pill_hidden,
+                    ));
+                    if let Some(ref th) = tray_handles {
+                        th.sync_pill_title(cfg.pill_hidden, None);
+                    }
+                }
+            }
+
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if cfg.keep_running_in_menubar {
+                    cfg.pill_hidden = true;
+                    cfg.pinned = false;
+                    cfg.save();
+                    state.expanded = false;
+                    state.morph_progress = 0.0;
+                    state.anim = None;
+                    window.set_visible(false);
+                    if let Some(ref th) = tray_handles {
+                        th.item_pill_vis.set_checked(false);
+                        th.sync_pill_title(true, Some(telemetry.snapshot().cpu.total_percent));
+                    }
+                    push_config(&webview, &cfg, false);
+                } else {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
 
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 if self_test_dir.is_some() {
@@ -380,7 +435,9 @@ fn main() {
                         IpcCommand::SetAutostart { enabled } => {
                             match autostart::set_enabled(enabled) {
                                 Ok(()) => {
-                                    autostart_menu_item.set_checked(enabled);
+                                    if let Some(ref th) = tray_handles {
+                                        th.item_autostart.set_checked(enabled);
+                                    }
                                     push_config(&webview, &cfg, state.expanded);
                                     let msg = if enabled {
                                         "Launch at Login enabled"
@@ -393,6 +450,48 @@ fn main() {
                                     notify_toast(&webview, &format!("Auto-start error: {err}"));
                                     push_config(&webview, &cfg, state.expanded);
                                 }
+                            }
+                        }
+                        IpcCommand::SetKeepRunningInMenubar { enabled } => {
+                            cfg.keep_running_in_menubar = enabled;
+                            if !enabled && cfg.pill_hidden {
+                                cfg.pill_hidden = false;
+                                window.set_visible(true);
+                                if let Some(ref th) = tray_handles {
+                                    th.item_pill_vis.set_checked(true);
+                                    th.sync_pill_title(false, None);
+                                }
+                            }
+                            cfg.save();
+                            if let Some(ref th) = tray_handles {
+                                th.item_menubar.set_checked(enabled);
+                            }
+                            push_config(&webview, &cfg, state.expanded);
+                            notify_toast(
+                                &webview,
+                                if enabled {
+                                    "Menu Bar background mode on (⌘W hides)"
+                                } else {
+                                    "Menu Bar background mode off (⌘W quits)"
+                                },
+                            );
+                        }
+                        IpcCommand::HideToMenubar => {
+                            if cfg.keep_running_in_menubar {
+                                cfg.pill_hidden = true;
+                                cfg.pinned = false;
+                                cfg.save();
+                                state.expanded = false;
+                                state.morph_progress = 0.0;
+                                state.anim = None;
+                                window.set_visible(false);
+                                if let Some(ref th) = tray_handles {
+                                    th.item_pill_vis.set_checked(false);
+                                    th.sync_pill_title(true, Some(telemetry.snapshot().cpu.total_percent));
+                                }
+                                push_config(&webview, &cfg, false);
+                            } else {
+                                *control_flow = ControlFlow::Exit;
                             }
                         }
                         IpcCommand::TogglePin => {
@@ -431,7 +530,17 @@ fn main() {
 
             Event::UserEvent(UserEvent::TrayMenu(id)) => match id.as_str() {
                 "toggle" => {
-                    if state.expanded {
+                    if cfg.pill_hidden {
+                        cfg.pill_hidden = false;
+                        cfg.save();
+                        window.set_visible(true);
+                        if let Some(ref th) = tray_handles {
+                            th.item_pill_vis.set_checked(true);
+                            th.sync_pill_title(false, None);
+                        }
+                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                        push_config(&webview, &cfg, state.expanded);
+                    } else if state.expanded {
                         cfg.pinned = false;
                         cfg.save();
                         start_collapse(&webview, &mut state);
@@ -440,7 +549,62 @@ fn main() {
                         push_config(&webview, &cfg, state.expanded);
                     }
                 }
+                "toggle_pill_visibility" => {
+                    let show = cfg.pill_hidden;
+                    cfg.pill_hidden = !show;
+                    if !show {
+                        cfg.pinned = false;
+                        state.expanded = false;
+                        state.morph_progress = 0.0;
+                        state.anim = None;
+                    }
+                    cfg.save();
+                    window.set_visible(show);
+                    if let Some(ref th) = tray_handles {
+                        th.item_pill_vis.set_checked(show);
+                        th.sync_pill_title(
+                            !show,
+                            if show { None } else { Some(telemetry.snapshot().cpu.total_percent) },
+                        );
+                    }
+                    if show {
+                        refresh_chrome(ns_window_ptr, &cfg, &state);
+                    }
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "toggle_menubar" => {
+                    cfg.keep_running_in_menubar = !cfg.keep_running_in_menubar;
+                    if !cfg.keep_running_in_menubar && cfg.pill_hidden {
+                        cfg.pill_hidden = false;
+                        window.set_visible(true);
+                        if let Some(ref th) = tray_handles {
+                            th.item_pill_vis.set_checked(true);
+                            th.sync_pill_title(false, None);
+                        }
+                    }
+                    cfg.save();
+                    if let Some(ref th) = tray_handles {
+                        th.item_menubar.set_checked(cfg.keep_running_in_menubar);
+                    }
+                    push_config(&webview, &cfg, state.expanded);
+                    notify_toast(
+                        &webview,
+                        if cfg.keep_running_in_menubar {
+                            "Keep running in Menu Bar: On"
+                        } else {
+                            "Keep running in Menu Bar: Off"
+                        },
+                    );
+                }
                 "snap" => {
+                    if cfg.pill_hidden {
+                        cfg.pill_hidden = false;
+                        window.set_visible(true);
+                        if let Some(ref th) = tray_handles {
+                            th.item_pill_vis.set_checked(true);
+                            th.sync_pill_title(false, None);
+                        }
+                    }
                     snap_to_top_center(ns_window_ptr, &webview, &mut cfg, &mut state);
                 }
                 "theme_liquid" => {
@@ -494,7 +658,9 @@ fn main() {
                     let target = !autostart::is_enabled();
                     match autostart::set_enabled(target) {
                         Ok(()) => {
-                            autostart_menu_item.set_checked(target);
+                            if let Some(ref th) = tray_handles {
+                                th.item_autostart.set_checked(target);
+                            }
                             push_config(&webview, &cfg, state.expanded);
                             notify_toast(
                                 &webview,
@@ -506,7 +672,9 @@ fn main() {
                             );
                         }
                         Err(err) => {
-                            autostart_menu_item.set_checked(autostart::is_enabled());
+                            if let Some(ref th) = tray_handles {
+                                th.item_autostart.set_checked(autostart::is_enabled());
+                            }
                             notify_toast(&webview, &format!("Auto-start error: {err}"));
                         }
                     }
@@ -699,9 +867,8 @@ fn main() {
                     }
                 }
 
-                // 2. Rock-solid hover tracking (NEVER oscillates because top stays anchored at pill_y
-                // AND hit-test covers the union of current window frame + pill anchor!)
-                if state.drag.is_none() && !cfg.pinned {
+                // 2. Rock-solid hover tracking (paused while pill is hidden in Menu Bar)
+                if !cfg.pill_hidden && state.drag.is_none() && !cfg.pinned {
                     let (mx, my) = macos::global_cursor_position();
                     let cur_frame = macos::get_window_frame_top_left(ns_window_ptr);
                     let inside = is_cursor_inside_macbar(
@@ -745,9 +912,20 @@ fn main() {
                     }
                 }
 
-                // 3. Push fresh telemetry snapshot every ~1s
-                if webview_ready && last_telemetry_push.elapsed() >= Duration::from_millis(cfg.refresh_ms.max(500)) {
-                    push_telemetry(&webview, &telemetry);
+                // 3. Push fresh telemetry snapshot every ~1s (and update Menu Bar CPU badge when pill is hidden!)
+                if last_telemetry_push.elapsed() >= Duration::from_millis(cfg.refresh_ms.max(500)) {
+                    let snap = telemetry.snapshot();
+                    if webview_ready {
+                        if let Ok(json) = serde_json::to_string(&snap) {
+                            let script = format!("window.__macbarTelemetry && window.__macbarTelemetry({json});");
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    if cfg.pill_hidden {
+                        if let Some(ref th) = tray_handles {
+                            th.sync_pill_title(true, Some(snap.cpu.total_percent));
+                        }
+                    }
                     last_telemetry_push = Instant::now();
                 }
             }
@@ -1021,9 +1199,43 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
-fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayIcon>, CheckMenuItem) {
+struct TrayHandles {
+    tray: Option<tray_icon::TrayIcon>,
+    item_autostart: CheckMenuItem,
+    item_menubar: CheckMenuItem,
+    item_pill_vis: CheckMenuItem,
+}
+
+impl TrayHandles {
+    fn sync_pill_title(&self, pill_hidden: bool, cpu_percent: Option<f32>) {
+        if let Some(ref tray) = self.tray {
+            if pill_hidden {
+                let label = match cpu_percent {
+                    Some(pct) => format!(" {}%", pct.round() as u32),
+                    None => " MacBar".to_string(),
+                };
+                tray.set_title(Some(label));
+            } else {
+                tray.set_title(Some(""));
+            }
+        }
+    }
+}
+
+fn setup_tray_icon(
+    proxy: EventLoopProxy<UserEvent>,
+    keep_in_menubar: bool,
+    pill_visible: bool,
+) -> TrayHandles {
     let menu = Menu::new();
     let item_toggle = MenuItem::with_id("toggle", "Toggle HUD", true, None);
+    let item_pill_vis = CheckMenuItem::with_id(
+        "toggle_pill_visibility",
+        "Show Floating Pill",
+        true,
+        pill_visible,
+        None,
+    );
     let item_snap = MenuItem::with_id("snap", "Snap to Top Center", true, None);
     let item_liquid = MenuItem::with_id("theme_liquid", "Theme: Liquid Glass", true, None);
     let item_frosted = MenuItem::with_id("theme_frosted", "Theme: Frosted Glass", true, None);
@@ -1033,6 +1245,13 @@ fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayI
     let item_op_high = MenuItem::with_id("opacity_high", "Opacity: 80% Rich", true, None);
     let item_trigger = MenuItem::with_id("toggle_trigger", "Switch Hover / Click Mode", true, None);
     let item_pin = MenuItem::with_id("toggle_pin", "Pin / Unpin HUD", true, None);
+    let item_menubar = CheckMenuItem::with_id(
+        "toggle_menubar",
+        "Keep Running in Menu Bar",
+        true,
+        keep_in_menubar,
+        None,
+    );
     let item_autostart = CheckMenuItem::with_id(
         "toggle_autostart",
         "Launch at Login",
@@ -1044,6 +1263,7 @@ fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayI
 
     let _ = menu.append_items(&[
         &item_toggle,
+        &item_pill_vis,
         &item_snap,
         &PredefinedMenuItem::separator(),
         &item_liquid,
@@ -1056,6 +1276,7 @@ fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayI
         &PredefinedMenuItem::separator(),
         &item_trigger,
         &item_pin,
+        &item_menubar,
         &item_autostart,
         &PredefinedMenuItem::separator(),
         &item_quit,
@@ -1067,36 +1288,52 @@ fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayI
         let _ = proxy.send_event(UserEvent::TrayMenu(ev.id.0));
     }));
 
-    let tray = TrayIconBuilder::new()
+    let tray = match TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("MacBar — Liquid Glass System Monitor")
         .with_icon(icon)
         .with_icon_as_template(true)
         .build()
-        .ok();
+    {
+        Ok(t) => Some(t),
+        Err(err) => {
+            eprintln!("MacBar tray icon init failed: {err}");
+            None
+        }
+    };
 
-    (tray, item_autostart)
+    TrayHandles {
+        tray,
+        item_autostart,
+        item_menubar,
+        item_pill_vis,
+    }
 }
 
+/// Crisp 36×36 (@2x Retina -> 18pt) monochrome template pill + 3 telemetry bars for the macOS Menu Bar.
 fn build_template_tray_icon() -> Icon {
-    let size = 22usize;
+    let size = 36usize;
     let mut rgba = vec![0u8; size * size * 4];
     for y in 0..size {
         for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let in_pill_y = y >= 5 && y <= 16;
-            let in_pill_x = x >= 2 && x <= 19;
-            let dx_l = (x as f32 - 7.0).min(0.0);
-            let dx_r = (x as f32 - 14.0).max(0.0);
-            let dy = y as f32 - 10.5;
-            let dist = (dx_l * dx_l + dx_r * dx_r + dy * dy).sqrt();
-
-            let is_border = (dist >= 4.2 && dist <= 5.6) && in_pill_x && in_pill_y;
-            let is_bar = (y >= 9 && y <= 12 && (x == 6 || x == 7))
-                || (y >= 7 && y <= 13 && (x == 10 || x == 11))
-                || (y >= 8 && y <= 12 && (x == 14 || x == 15));
+            let fx = x as f32;
+            let fy = y as f32;
+            // Rounded stadium capsule border centered at (17.5, 17.5), half-height 9.5, straight half-width 6.5
+            let dx = (fx - 17.5).abs() - 6.5;
+            let dy = fy - 17.5;
+            let dist = if dx > 0.0 {
+                (dx * dx + dy * dy).sqrt()
+            } else {
+                dy.abs()
+            };
+            let is_border = (7.2..=10.2).contains(&dist);
+            // 3 bold vertical telemetry bars inside the pill
+            let is_bar = ((10..=13).contains(&x) && (16..=22).contains(&y))
+                || ((16..=19).contains(&x) && (13..=22).contains(&y))
+                || ((22..=25).contains(&x) && (15..=22).contains(&y));
 
             if is_border || is_bar {
+                let idx = (y * size + x) * 4;
                 rgba[idx] = 255;
                 rgba[idx + 1] = 255;
                 rgba[idx + 2] = 255;
@@ -1155,11 +1392,17 @@ mod tests {
     #[test]
     fn config_round_trips_json_including_opacity() {
         let mut cfg = AppConfig::default();
+        assert!(cfg.keep_running_in_menubar);
+        assert!(!cfg.pill_hidden);
         cfg.opacity = 0.65;
+        cfg.keep_running_in_menubar = false;
+        cfg.pill_hidden = true;
         let json = serde_json::to_string(&cfg).expect("serialize config");
         let parsed: AppConfig = serde_json::from_str(&json).expect("deserialize config");
         assert_eq!(parsed.theme, GlassTheme::Liquid);
         assert_eq!(parsed.trigger_mode, TriggerMode::Hover);
         assert!((parsed.opacity - 0.65).abs() < 1e-6);
+        assert!(!parsed.keep_running_in_menubar);
+        assert!(parsed.pill_hidden);
     }
 }

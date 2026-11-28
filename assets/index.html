@@ -319,8 +319,8 @@
   .opacity-bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 10px;
+    gap: 6px;
+    padding: 5px 9px;
     border-radius: 11px;
     background: var(--pill-chip-bg);
     border: 1px solid var(--card-border);
@@ -331,10 +331,15 @@
     font-weight: 600;
     white-space: nowrap;
   }
+  .opacity-bar .icon-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
   .opacity-slider {
     -webkit-appearance: none;
     appearance: none;
     flex: 1;
+    min-width: 44px;
     height: 4px;
     border-radius: 999px;
     background: var(--track-bg);
@@ -914,6 +919,7 @@
             <button class="icon-btn" id="btnTrigger" title="Switch Hover / Click mode">Hover</button>
             <button class="icon-btn sq" id="btnPin" title="Pin HUD open">📌</button>
             <button class="icon-btn sq" id="btnCenter" title="Snap to Top Center">⌖</button>
+            <button class="icon-btn sq" id="btnHideMenubar" title="Hide pill to Menu Bar (⌘W)">—</button>
           </div>
         </div>
 
@@ -1027,12 +1033,13 @@
           </div>
         </div>
 
-        <!-- Live Glass Opacity + Launch at Login Strip -->
+        <!-- Live Glass Opacity + Menu Bar Mode + Launch at Login Strip -->
         <div class="opacity-bar wf-item" style="--wf-delay: 190ms;" data-nodrag="true">
           <label for="opacitySlider">Opacity</label>
           <input type="range" id="opacitySlider" class="opacity-slider" min="0" max="100" step="1" value="40" />
           <span class="opacity-val" id="opacityVal">40%</span>
-          <button class="icon-btn" id="btnAutostart" style="height:22px; font-size:10px; padding:0 8px;" title="Automatically start MacBar after every Mac restart/login">At Login: Off</button>
+          <button class="icon-btn" id="btnMenubarMode" style="height:22px; font-size:10px; padding:0 7px;" title="Keep MacBar running in Menu Bar when hiding/closing (⌘W)">Menu Bar: On</button>
+          <button class="icon-btn" id="btnAutostart" style="height:22px; font-size:10px; padding:0 7px;" title="Automatically start MacBar after every Mac restart/login">At Login: Off</button>
         </div>
 
         <!-- Footer Strip -->
@@ -1110,6 +1117,7 @@
   });
   document.getElementById('btnPin').addEventListener('click', () => sendIpc({ cmd: 'toggle_pin' }));
   document.getElementById('btnCenter').addEventListener('click', () => sendIpc({ cmd: 'snap_top_center' }));
+  document.getElementById('btnHideMenubar').addEventListener('click', () => sendIpc({ cmd: 'hide_to_menubar' }));
 
   // Tab switching
   document.querySelectorAll('.seg-btn[data-tab]').forEach((btn) => {
@@ -1173,9 +1181,28 @@
     sendIpc({ cmd: 'set_opacity', opacity: op, persist: true });
   });
 
+  const btnMenubarMode = document.getElementById('btnMenubarMode');
+  btnMenubarMode.addEventListener('click', () => {
+    const next = !(state.config.keep_running_in_menubar ?? true);
+    sendIpc({ cmd: 'set_keep_running_in_menubar', enabled: next });
+  });
+
   const btnAutostart = document.getElementById('btnAutostart');
   btnAutostart.addEventListener('click', () => {
     sendIpc({ cmd: 'set_autostart', enabled: !state.autostart });
+  });
+
+  // Match MacMouse keyboard shortcuts: ⌘Q / Alt+Q quits cleanly; ⌘W hides to Menu Bar (or quits if disabled)
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.altKey) && !e.shiftKey && !e.ctrlKey && e.code === 'KeyQ') {
+      e.preventDefault();
+      sendIpc({ cmd: 'quit' });
+      return;
+    }
+    if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.code === 'KeyW') {
+      e.preventDefault();
+      sendIpc({ cmd: 'hide_to_menubar' });
+    }
   });
 
   // Global hooks called from Rust
@@ -1208,6 +1235,12 @@
     document.getElementById('btnTrigger').textContent = cfg.trigger_mode === 'hover' ? 'Hover' : 'Click';
     document.getElementById('btnPin').classList.toggle('active', !!cfg.pinned);
     document.getElementById('btnCenter').classList.toggle('active', !!cfg.docked_top_center);
+    const mbOn = cfg.keep_running_in_menubar !== false;
+    btnMenubarMode.classList.toggle('active', mbOn);
+    btnMenubarMode.textContent = mbOn ? 'Menu Bar: On' : 'Menu Bar: Off';
+    document.getElementById('btnHideMenubar').title = mbOn
+      ? 'Hide pill to Menu Bar (⌘W)'
+      : 'Quit MacBar (⌘W)';
     btnAutostart.classList.toggle('active', !!state.autostart);
     btnAutostart.textContent = state.autostart ? 'At Login: On' : 'At Login: Off';
   };
