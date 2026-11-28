@@ -1,0 +1,8 @@
+/target/
+/MacBar.app/
+/*.dmg
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/

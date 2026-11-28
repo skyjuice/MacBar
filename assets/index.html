@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="liquid" data-tone="dark" data-expanded="false" data-docked="true">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MacBar</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+
+    /* Dynamic opacity driven live by the user's Glass Opacity slider (0.0 .. 1.0) */
+    --u-op: 0.40;
+
+    /* Default: Liquid Glass Dark */
+    --pill-bg: linear-gradient(180deg, rgba(255, 255, 255, calc(0.03 + var(--u-op) * 0.08)) 0%, rgba(14, 18, 28, calc(0.03 + var(--u-op) * 0.36)) 100%);
+    --pill-border: rgba(255, 255, 255, calc(0.10 + var(--u-op) * 0.14));
+    --shell-bg: linear-gradient(160deg, rgba(255, 255, 255, calc(0.06 + var(--u-op) * 0.08)) 0%, rgba(16, 22, 36, calc(0.06 + var(--u-op) * 0.62)) 48%, rgba(10, 14, 24, calc(0.08 + var(--u-op) * 0.72)) 100%);
+    --shell-border: rgba(255, 255, 255, calc(0.20 + var(--u-op) * 0.16));
+    --shell-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+    --card-bg: linear-gradient(165deg, rgba(255, 255, 255, calc(0.06 + var(--u-op) * 0.08)) 0%, rgba(12, 16, 26, calc(0.06 + var(--u-op) * 0.32)) 100%);
+    --card-border: rgba(255, 255, 255, calc(0.14 + var(--u-op) * 0.12));
+    --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    --pill-chip-bg: rgba(255, 255, 255, 0.11);
+    --pill-chip-hover: rgba(255, 255, 255, 0.22);
+    --track-bg: rgba(255, 255, 255, 0.16);
+    --text-primary: rgba(255, 255, 255, 0.99);
+    --text-secondary: rgba(235, 243, 255, 0.86);
+    --text-muted: rgba(215, 228, 248, 0.72);
+    --text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    --accent-cpu: #5ce1ff;
+    --accent-mem: #c09bff;
+    --accent-disk: #ffc466;
+    --accent-down: #54f5ae;
+    --accent-up: #72b9ff;
+    --accent-danger: #ff7080;
+    --specular-opacity: 1;
+    --frost-noise-opacity: 0;
+  }
+
+  /* Liquid Glass Light */
+  html[data-theme="liquid"][data-tone="light"] {
+    --pill-bg: linear-gradient(180deg, rgba(255, 255, 255, calc(0.14 + var(--u-op) * 0.44)) 0%, rgba(242, 247, 255, calc(0.10 + var(--u-op) * 0.38)) 100%);
+    --pill-border: rgba(15, 23, 42, 0.12);
+    --shell-bg: linear-gradient(160deg, rgba(255, 255, 255, calc(0.24 + var(--u-op) * 0.62)) 0%, rgba(238, 245, 255, calc(0.18 + var(--u-op) * 0.58)) 55%, rgba(255, 255, 255, calc(0.22 + var(--u-op) * 0.60)) 100%);
+    --shell-border: rgba(255, 255, 255, 0.78);
+    --shell-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+    --card-bg: linear-gradient(165deg, rgba(255, 255, 255, calc(0.28 + var(--u-op) * 0.50)) 0%, rgba(245, 249, 255, calc(0.18 + var(--u-op) * 0.44)) 100%);
+    --card-border: rgba(15, 23, 42, 0.11);
+    --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --pill-chip-bg: rgba(15, 23, 42, 0.08);
+    --pill-chip-hover: rgba(15, 23, 42, 0.15);
+    --track-bg: rgba(15, 23, 42, 0.13);
+    --text-primary: rgba(12, 18, 30, 0.96);
+    --text-secondary: rgba(24, 34, 54, 0.80);
+    --text-muted: rgba(42, 56, 80, 0.66);
+    --text-shadow: 0 1px 1px rgba(255, 255, 255, 0.60);
+    --accent-cpu: #0277bd;
+    --accent-mem: #6d28d9;
+    --accent-disk: #c26500;
+    --accent-down: #047857;
+    --accent-up: #1d4ed8;
+    --accent-danger: #be123c;
+    --specular-opacity: 0.85;
+    --frost-noise-opacity: 0;
+  }
+
+  /* Frosted Glass Dark */
+  html[data-theme="frosted"][data-tone="dark"] {
+    --pill-bg: rgba(20, 22, 28, calc(0.10 + var(--u-op) * 0.48));
+    --pill-border: rgba(255, 255, 255, 0.15);
+    --shell-bg: rgba(18, 20, 26, calc(0.18 + var(--u-op) * 0.72));
+    --shell-border: rgba(255, 255, 255, 0.18);
+    --shell-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    --card-bg: rgba(255, 255, 255, calc(0.05 + var(--u-op) * 0.06));
+    --card-border: rgba(255, 255, 255, 0.12);
+    --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    --pill-chip-bg: rgba(255, 255, 255, 0.10);
+    --pill-chip-hover: rgba(255, 255, 255, 0.18);
+    --track-bg: rgba(255, 255, 255, 0.14);
+    --text-primary: rgba(250, 252, 255, 0.98);
+    --text-secondary: rgba(218, 228, 240, 0.84);
+    --text-muted: rgba(176, 190, 210, 0.70);
+    --text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --accent-cpu: #38bdf8;
+    --accent-mem: #b39ddb;
+    --accent-disk: #fbbf24;
+    --accent-down: #34d399;
+    --accent-up: #60a5fa;
+    --accent-danger: #fb7185;
+    --specular-opacity: 0;
+    --frost-noise-opacity: 0.045;
+  }
+
+  /* Frosted Glass Light */
+  html[data-theme="frosted"][data-tone="light"] {
+    --pill-bg: rgba(248, 250, 252, calc(0.20 + var(--u-op) * 0.52));
+    --pill-border: rgba(15, 23, 42, 0.12);
+    --shell-bg: rgba(246, 248, 252, calc(0.32 + var(--u-op) * 0.62));
+    --shell-border: rgba(15, 23, 42, 0.14);
+    --shell-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.80);
+    --card-bg: rgba(255, 255, 255, calc(0.34 + var(--u-op) * 0.44));
+    --card-border: rgba(15, 23, 42, 0.10);
+    --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+    --pill-chip-bg: rgba(15, 23, 42, 0.08);
+    --pill-chip-hover: rgba(15, 23, 42, 0.15);
+    --track-bg: rgba(15, 23, 42, 0.12);
+    --text-primary: rgba(15, 23, 42, 0.96);
+    --text-secondary: rgba(38, 52, 74, 0.82);
+    --text-muted: rgba(74, 90, 114, 0.70);
+    --text-shadow: none;
+    --accent-cpu: #0284c7;
+    --accent-mem: #7c3aed;
+    --accent-disk: #b45309;
+    --accent-down: #047857;
+    --accent-up: #1d4ed8;
+    --accent-danger: #be123c;
+    --specular-opacity: 0;
+    --frost-noise-opacity: 0.035;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+    /* Crisp rendering on BOTH 1x QHD external monitors and 2x Retina displays */
+    -webkit-font-smoothing: auto;
+    text-rendering: optimizeLegibility;
+  }
+
+  .glass-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    box-shadow: var(--shell-inner-glow);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* When docked inside the top menu bar, keep border ultra-subtle so it melts natively into the bar */
+  html[data-expanded="false"][data-docked="true"] .glass-shell {
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24);
+  }
+  html[data-expanded="false"][data-docked="true"][data-tone="light"] .glass-shell {
+    border-color: rgba(15, 23, 42, 0.10);
+  }
+
+  html[data-expanded="true"] .glass-shell {
+    background: var(--shell-bg);
+    border-color: var(--shell-border);
+    border-radius: 22px;
+  }
+
+  /* Liquid Glass refractive caustic top meniscus + cursor glare */
+  .liquid-caustic {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    opacity: var(--specular-opacity);
+    background:
+      radial-gradient(220px circle at var(--mx, 50%) var(--my, 12%), rgba(255, 255, 255, 0.13), transparent 65%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 16%, transparent 36%);
+    z-index: 0;
+  }
+
+  .frost-grain {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    opacity: var(--frost-noise-opacity);
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    z-index: 0;
+  }
+
+  .content-layer {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ================= COMPACT MENU-BAR PILL (24px) ================= */
+  .pill-bar {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    cursor: grab;
+    text-shadow: var(--text-shadow);
+  }
+  .pill-bar:active {
+    cursor: grabbing;
+  }
+
+  html[data-expanded="true"] .pill-bar {
+    display: none;
+  }
+
+  .pill-grip {
+    display: grid;
+    grid-template-columns: repeat(2, 2.5px);
+    gap: 2px;
+    opacity: 0.58;
+    flex-shrink: 0;
+  }
+  .pill-grip span {
+    width: 2.5px;
+    height: 2.5px;
+    border-radius: 50%;
+    background: var(--text-primary);
+  }
+
+  .pill-metrics {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .p-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .p-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 6px currentColor;
+  }
+  .p-lbl {
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.01em;
+  }
+  .p-val {
+    color: var(--text-primary);
+  }
+  .p-ports {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0.5px 6px;
+    border-radius: 999px;
+    background: var(--pill-chip-bg);
+    border: 1px solid var(--card-border);
+    font-size: 10.5px;
+    color: var(--accent-down);
+    font-weight: 700;
+  }
+
+  /* ================= EXPANDED HUD VIEW (WATERFALL CASCADE) ================= */
+  .hud-view {
+    display: none;
+    flex-direction: column;
+    height: 100%;
+    padding: 10px 13px 10px;
+    gap: 9px;
+    text-shadow: var(--text-shadow);
+    opacity: 1;
+    transition: opacity 140ms ease;
+  }
+
+  html[data-expanded="true"] .hud-view {
+    display: flex;
+  }
+
+  html[data-collapsing="true"] .hud-view {
+    opacity: 0;
+  }
+
+  /* Staggered top-to-bottom waterfall cascade as the glass vessel pours downward */
+  .wf-item {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  html[data-expanded="true"] .wf-item {
+    animation: waterfallDrop 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-delay: var(--wf-delay, 0ms);
+  }
+
+  @keyframes waterfallDrop {
+    from { opacity: 0; transform: translateY(-10px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Opacity Control Bar */
+  .opacity-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-radius: 11px;
+    background: var(--pill-chip-bg);
+    border: 1px solid var(--card-border);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+  .opacity-bar label {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .opacity-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    outline: none;
+    cursor: pointer;
+  }
+  .opacity-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 1.5px solid rgba(0, 0, 0, 0.22);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    transition: transform 120ms ease;
+  }
+  .opacity-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+  }
+  .opacity-val {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    min-width: 30px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Draggable Header */
+  .hud-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: grab;
+    padding: 2px 0 4px;
+  }
+  .hud-header:active { cursor: grabbing; }
+
+  .brand-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand-orb {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, var(--accent-cpu), var(--accent-mem));
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.65), 0 2px 8px rgba(92, 225, 255, 0.30);
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    color: #fff;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+  }
+  .brand-host {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--pill-chip-bg);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  .icon-btn:hover {
+    background: var(--pill-chip-hover);
+  }
+  .icon-btn.active {
+    background: rgba(92, 225, 255, 0.24);
+    border-color: rgba(92, 225, 255, 0.60);
+    color: var(--text-primary);
+  }
+  .icon-btn.sq {
+    width: 24px;
+    padding: 0;
+  }
+
+  /* Segmented Tab Bar */
+  .tabs-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .segmented {
+    display: inline-flex;
+    padding: 2.5px;
+    border-radius: 10px;
+    background: var(--pill-chip-bg);
+    border: 1px solid var(--card-border);
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 140ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .seg-btn.active {
+    background: var(--card-bg);
+    color: var(--text-primary);
+    box-shadow: var(--card-highlight), 0 2px 6px rgba(0, 0, 0, 0.16);
+  }
+  .badge-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0.5px 5.5px;
+    border-radius: 999px;
+    background: rgba(78, 242, 168, 0.22);
+    color: var(--accent-down);
+  }
+
+  /* Glass Bento Cards */
+  .tab-panel {
+    display: none;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 1px;
+  }
+  .tab-panel.active {
+    display: flex;
+  }
+  .tab-panel::-webkit-scrollbar {
+    width: 3px;
+  }
+  .tab-panel::-webkit-scrollbar-thumb {
+    background: var(--card-border);
+    border-radius: 999px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+
+  .g-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-highlight);
+    border-radius: 15px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .card-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .card-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hero-num {
+    font-family: var(--font-mono);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+  }
+  .hero-unit {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-left: 2px;
+  }
+
+  /* Sparkline SVG */
+  .spark-wrap {
+    width: 100%;
+    height: 36px;
+    overflow: hidden;
+  }
+  .spark-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Per-Core Mini Bars */
+  .cores-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 2.5px;
+    height: 22px;
+    padding-top: 2px;
+  }
+  .core-bar {
+    flex: 1;
+    height: 100%;
+    background: var(--track-bg);
+    border-radius: 3px;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+  }
+  .core-fill {
+    width: 100%;
+    border-radius: 3px;
+    background: linear-gradient(180deg, var(--accent-cpu), rgba(92, 225, 255, 0.45));
+    transition: height 260ms ease;
+  }
+
+  /* Memory Segmented Bar */
+  .seg-meter {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    overflow: hidden;
+    display: flex;
+    gap: 1px;
+  }
+  .seg-part {
+    height: 100%;
+    transition: width 300ms ease;
+  }
+  .mem-breakdown {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pressure-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1.5px 6.5px;
+    border-radius: 999px;
+  }
+  .pressure-nominal { background: rgba(78, 242, 168, 0.22); color: var(--accent-down); }
+  .pressure-elevated { background: rgba(255, 191, 94, 0.24); color: var(--accent-disk); }
+  .pressure-critical { background: rgba(255, 107, 122, 0.26); color: var(--accent-danger); }
+
+  /* Disk List */
+  .disk-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .disk-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .disk-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .disk-name {
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-primary);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fs-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--pill-chip-bg);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .disk-space {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .disk-space strong {
+    color: var(--text-primary);
+    font-weight: 700;
+  }
+  .bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 300ms ease;
+  }
+
+  /* Network Card */
+  .net-stats {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .net-speed {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .net-speed .val {
+    font-size: 15.5px;
+    font-weight: 700;
+  }
+  .net-speed .arrow {
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .net-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  /* Developer Ports & Processes */
+  .dev-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 162px;
+    overflow-y: auto;
+  }
+  .dev-list::-webkit-scrollbar { width: 3px; }
+  .dev-list::-webkit-scrollbar-thumb { background: var(--card-border); border-radius: 99px; }
+
+  .dev-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    background: var(--pill-chip-bg);
+    font-size: 11.5px;
+  }
+  .dev-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .port-num {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--accent-cpu);
+    font-size: 11.5px;
+  }
+  .cat-pill {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5.5px;
+    border-radius: 5px;
+    background: rgba(180, 140, 255, 0.22);
+    color: var(--accent-mem);
+    flex-shrink: 0;
+  }
+  .proc-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 138px;
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .pid-txt {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .row-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .mini-act {
+    border: 1px solid var(--card-border);
+    background: transparent;
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 2px 6.5px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .mini-act:hover {
+    background: var(--pill-chip-hover);
+  }
+  .mini-act.kill:hover {
+    background: rgba(255, 107, 122, 0.28);
+    border-color: rgba(255, 107, 122, 0.65);
+    color: var(--accent-danger);
+  }
+
+  .empty-state {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    text-align: center;
+    padding: 12px 6px;
+  }
+
+  /* Footer Strip */
+  .hud-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--card-border);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .footer-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .toast {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%) translateY(14px);
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(16, 20, 30, 0.90);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 180ms ease;
+    z-index: 20;
+    white-space: nowrap;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+  <div class="glass-shell" id="shell">
+    <div class="liquid-caustic"></div>
+    <div class="frost-grain"></div>
+
+    <div class="content-layer">
+      <!-- COMPACT 24px MENU-BAR PILL -->
+      <div class="pill-bar" id="pillBar" title="Drag anywhere · Hover or click to expand · Double-click to snap center">
+        <div class="pill-grip" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="pill-metrics">
+          <span class="p-item">
+            <span class="p-dot" id="pillCpuDot" style="color: var(--accent-cpu); background: var(--accent-cpu);"></span>
+            <span class="p-lbl">CPU</span>
+            <span class="p-val" id="pillCpu">--%</span>
+          </span>
+          <span class="p-item">
+            <span class="p-lbl">RAM</span>
+            <span class="p-val" id="pillMem">--%</span>
+          </span>
+          <span class="p-item">
+            <span class="p-lbl">SSD</span>
+            <span class="p-val" id="pillDisk">--G</span>
+          </span>
+          <span class="p-item">
+            <span class="p-val" id="pillNet" style="color: var(--accent-down);">↓0K</span>
+          </span>
+          <span class="p-ports" id="pillPorts" style="display:none;">⚡0</span>
+        </div>
+      </div>
+
+      <!-- EXPANDED LIQUID / FROSTED GLASS HUD -->
+      <div class="hud-view" id="hudView">
+        <!-- Draggable Header -->
+        <div class="hud-header wf-item" style="--wf-delay: 0ms;" id="hudHeader" title="Drag anywhere · Double-click to snap Top Center">
+          <div class="brand-wrap">
+            <div class="brand-orb">⌘</div>
+            <div>
+              <div class="brand-title">MacBar</div>
+              <div class="brand-host" id="hudHost">macOS Developer HUD</div>
+            </div>
+          </div>
+
+          <div class="header-controls" data-nodrag="true">
+            <button class="icon-btn" id="btnTheme" title="Switch Liquid Glass / Frosted Glass">Liquid</button>
+            <button class="icon-btn sq" id="btnTone" title="Switch Dark / Light Glass">☾</button>
+            <button class="icon-btn" id="btnTrigger" title="Switch Hover / Click mode">Hover</button>
+            <button class="icon-btn sq" id="btnPin" title="Pin HUD open">📌</button>
+            <button class="icon-btn sq" id="btnCenter" title="Snap to Top Center">⌖</button>
+          </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="tabs-row wf-item" style="--wf-delay: 40ms;">
+          <div class="segmented">
+            <button class="seg-btn active" data-tab="system">System</button>
+            <button class="seg-btn" data-tab="dev">Dev &amp; Ports <span class="badge-count" id="tabPortCount">0</span></button>
+          </div>
+          <button class="icon-btn" id="btnCopy" title="Copy system telemetry markdown">Copy Report</button>
+        </div>
+
+        <!-- TAB 1: SYSTEM TELEMETRY -->
+        <div class="tab-panel active" id="tab-system">
+          <div class="grid-2 wf-item" style="--wf-delay: 75ms;">
+            <!-- CPU Card -->
+            <div class="g-card">
+              <div class="card-head">
+                <span class="card-title"><span class="p-dot" style="color:var(--accent-cpu);background:var(--accent-cpu);"></span>CPU</span>
+                <span class="card-sub" id="cpuCores">-- cores</span>
+              </div>
+              <div class="hero-num"><span id="cpuPct">--</span><span class="hero-unit">%</span></div>
+              <div class="spark-wrap">
+                <svg class="spark-svg" id="sparkCpu" viewBox="0 0 180 36" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="cores-row" id="coresRow"></div>
+              <div class="card-sub" id="cpuLoad">Load 0.00 · 0.00 · 0.00</div>
+            </div>
+
+            <!-- Memory Card -->
+            <div class="g-card">
+              <div class="card-head">
+                <span class="card-title"><span class="p-dot" style="color:var(--accent-mem);background:var(--accent-mem);"></span>Memory</span>
+                <span class="pressure-pill pressure-nominal" id="memPressure">Nominal</span>
+              </div>
+              <div class="hero-num"><span id="memPct">--</span><span class="hero-unit">%</span></div>
+              <div class="card-sub" id="memUsageLine">-- / -- GB</div>
+              <div class="seg-meter" title="Active / Wired / Compressed">
+                <div class="seg-part" id="memBarActive" style="width:0%; background: var(--accent-mem);"></div>
+                <div class="seg-part" id="memBarWired" style="width:0%; background: var(--accent-cpu);"></div>
+                <div class="seg-part" id="memBarComp" style="width:0%; background: var(--accent-disk);"></div>
+              </div>
+              <div class="mem-breakdown">
+                <span id="memWired">Wired --</span>
+                <span id="memComp">Comp --</span>
+              </div>
+              <div class="card-sub" id="memSwap">Swap 0.0 GB</div>
+            </div>
+          </div>
+
+          <!-- Storage & Drives Card -->
+          <div class="g-card wf-item" style="--wf-delay: 115ms;">
+            <div class="card-head">
+              <span class="card-title"><span class="p-dot" style="color:var(--accent-disk);background:var(--accent-disk);"></span>Storage &amp; Drives</span>
+              <span class="card-sub" id="diskIo">R 0.0 · W 0.0 MB/s</span>
+            </div>
+            <div class="disk-list" id="diskList">
+              <div class="empty-state">Scanning drives…</div>
+            </div>
+          </div>
+
+          <!-- Network Card -->
+          <div class="g-card wf-item" style="--wf-delay: 155ms;">
+            <div class="card-head">
+              <span class="card-title"><span class="p-dot" style="color:var(--accent-down);background:var(--accent-down);"></span>Network</span>
+              <span class="card-sub" id="netIface">en0 · --</span>
+            </div>
+            <div class="net-stats">
+              <div class="net-speed" style="color: var(--accent-down);">
+                <span class="arrow">↓</span>
+                <span class="val" id="netDown">0 KB/s</span>
+              </div>
+              <div class="net-speed" style="color: var(--accent-up);">
+                <span class="arrow">↑</span>
+                <span class="val" id="netUp">0 KB/s</span>
+              </div>
+            </div>
+            <div class="spark-wrap" style="height: 32px;">
+              <svg class="spark-svg" id="sparkNet" viewBox="0 0 360 32" preserveAspectRatio="none"></svg>
+            </div>
+            <div class="net-meta">
+              <span id="netSession">Session ↓ 0 MB · ↑ 0 MB</span>
+              <span id="netVpn">Direct</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: DEVELOPER PORTS & PROCESSES -->
+        <div class="tab-panel" id="tab-dev">
+          <div class="g-card">
+            <div class="card-head">
+              <span class="card-title"><span class="p-dot" style="color:var(--accent-down);background:var(--accent-down);"></span>Listening Dev Ports</span>
+              <span class="card-sub" id="devRuntimeBadge">Local TCP</span>
+            </div>
+            <div class="dev-list" id="portsList">
+              <div class="empty-state">No active dev ports detected</div>
+            </div>
+          </div>
+
+          <div class="g-card" style="flex:1;">
+            <div class="card-head">
+              <span class="card-title"><span class="p-dot" style="color:var(--accent-cpu);background:var(--accent-cpu);"></span>Top Processes</span>
+              <div class="segmented" style="padding: 1.5px;">
+                <button class="seg-btn active" id="sortCpu" style="padding:2px 8px; font-size:10px;">CPU</button>
+                <button class="seg-btn" id="sortMem" style="padding:2px 8px; font-size:10px;">RAM</button>
+              </div>
+            </div>
+            <div class="dev-list" id="procList" style="max-height: 178px;">
+              <div class="empty-state">Sampling processes…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Glass Opacity + Launch at Login Strip -->
+        <div class="opacity-bar wf-item" style="--wf-delay: 190ms;" data-nodrag="true">
+          <label for="opacitySlider">Opacity</label>
+          <input type="range" id="opacitySlider" class="opacity-slider" min="0" max="100" step="1" value="40" />
+          <span class="opacity-val" id="opacityVal">40%</span>
+          <button class="icon-btn" id="btnAutostart" style="height:22px; font-size:10px; padding:0 8px;" title="Automatically start MacBar after every Mac restart/login">At Login: Off</button>
+        </div>
+
+        <!-- Footer Strip -->
+        <div class="hud-footer wf-item" style="--wf-delay: 220ms;">
+          <div class="footer-group">
+            <span id="footChip">Apple Silicon</span>
+            <span id="footThermal" class="pressure-pill pressure-nominal">Nominal</span>
+          </div>
+          <div class="footer-group">
+            <span id="footBattery" style="display:none;">⚡ --%</span>
+            <span id="footUptime">Up --</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+<script>
+(() => {
+  window.__lastErr = null;
+  window.addEventListener('error', (ev) => { window.__lastErr = String(ev.message || ev.error); });
+  const sendIpc = (payload) => {
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage(JSON.stringify(payload));
+    }
+  };
+
+  let state = {
+    config: { theme: 'liquid', tone: 'dark', trigger_mode: 'hover', pinned: false, docked_top_center: true },
+    expanded: false,
+    autostart: false,
+    procSort: 'cpu',
+    lastSnap: null,
+  };
+
+  // Liquid Glass interactive cursor-tracking caustic glare
+  const shell = document.getElementById('shell');
+  document.addEventListener('pointermove', (e) => {
+    shell.style.setProperty('--mx', e.clientX + 'px');
+    shell.style.setProperty('--my', e.clientY + 'px');
+  });
+
+  // Immediate native Rust 120Hz cursor-delta drag handler (works even when unfocused!)
+  function attachNativeDragHandle(el, allowClickToggle) {
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('[data-nodrag="true"]') || e.target.closest('button') || e.target.closest('input')) return;
+      e.preventDefault();
+      sendIpc({ cmd: 'pointer_down', allow_click_toggle: allowClickToggle });
+    });
+
+    el.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      sendIpc({ cmd: 'snap_top_center' });
+    });
+  }
+
+  attachNativeDragHandle(document.getElementById('pillBar'), true);
+  attachNativeDragHandle(document.getElementById('hudHeader'), false);
+
+  // Header controls
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const next = state.config.theme === 'liquid' ? 'frosted' : 'liquid';
+    sendIpc({ cmd: 'set_theme', theme: next });
+  });
+  document.getElementById('btnTone').addEventListener('click', () => {
+    const next = state.config.tone === 'dark' ? 'light' : 'dark';
+    sendIpc({ cmd: 'set_tone', tone: next });
+  });
+  document.getElementById('btnTrigger').addEventListener('click', () => {
+    const next = state.config.trigger_mode === 'hover' ? 'click' : 'hover';
+    sendIpc({ cmd: 'set_trigger', mode: next });
+  });
+  document.getElementById('btnPin').addEventListener('click', () => sendIpc({ cmd: 'toggle_pin' }));
+  document.getElementById('btnCenter').addEventListener('click', () => sendIpc({ cmd: 'snap_top_center' }));
+
+  // Tab switching
+  document.querySelectorAll('.seg-btn[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.seg-btn[data-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + target));
+    });
+  });
+
+  // Process sort toggle
+  document.getElementById('sortCpu').addEventListener('click', () => {
+    state.procSort = 'cpu';
+    document.getElementById('sortCpu').classList.add('active');
+    document.getElementById('sortMem').classList.remove('active');
+    if (state.lastSnap) renderProcesses(state.lastSnap);
+  });
+  document.getElementById('sortMem').addEventListener('click', () => {
+    state.procSort = 'mem';
+    document.getElementById('sortMem').classList.add('active');
+    document.getElementById('sortCpu').classList.remove('active');
+    if (state.lastSnap) renderProcesses(state.lastSnap);
+  });
+
+  // Copy developer system snapshot
+  document.getElementById('btnCopy').addEventListener('click', () => {
+    const s = state.lastSnap;
+    if (!s) return;
+    const primaryDisk = s.disks[0];
+    const ports = s.dev_ports.map((p) => `:${p.port} (${p.process})`).join(', ') || 'None';
+    const lines = [
+      `## MacBar System Snapshot (${s.hostname})`,
+      `- OS: ${s.os_version} | Chip: ${s.cpu.brand} (${s.cpu.core_count} cores)`,
+      `- CPU: ${s.cpu.total_percent.toFixed(1)}% (Load: ${s.cpu.load_one.toFixed(2)}, ${s.cpu.load_five.toFixed(2)}, ${s.cpu.load_fifteen.toFixed(2)})`,
+      `- Memory: ${fmtGB(s.memory.used_bytes)} / ${fmtGB(s.memory.total_bytes)} (${s.memory.used_percent.toFixed(1)}%, Pressure: ${s.memory.pressure})`,
+      primaryDisk ? `- Disk (${primaryDisk.name}): ${fmtGB(primaryDisk.available_bytes)} free / ${fmtGB(primaryDisk.total_bytes)} (${primaryDisk.used_percent.toFixed(1)}% used)` : '',
+      `- Network (${s.network.interface_name} · ${s.network.local_ip}): ↓ ${fmtRate(s.network.rx_bytes_per_sec)} | ↑ ${fmtRate(s.network.tx_bytes_per_sec)}`,
+      `- Active Dev Ports: ${ports}`,
+    ].filter(Boolean).join('\n');
+    sendIpc({ cmd: 'copy_report', text: lines });
+  });
+
+  // Opacity slider (instant live preview + persist on release)
+  const opacitySlider = document.getElementById('opacitySlider');
+  const opacityVal = document.getElementById('opacityVal');
+  function applyOpacityUI(op) {
+    const clamped = Math.max(0, Math.min(1, Number(op)));
+    document.documentElement.style.setProperty('--u-op', clamped.toFixed(3));
+    const pct = Math.round(clamped * 100);
+    opacitySlider.value = String(pct);
+    opacityVal.textContent = `${pct}%`;
+  }
+  opacitySlider.addEventListener('input', () => {
+    const op = Number(opacitySlider.value) / 100;
+    applyOpacityUI(op);
+    sendIpc({ cmd: 'set_opacity', opacity: op, persist: false });
+  });
+  opacitySlider.addEventListener('change', () => {
+    const op = Number(opacitySlider.value) / 100;
+    applyOpacityUI(op);
+    sendIpc({ cmd: 'set_opacity', opacity: op, persist: true });
+  });
+
+  const btnAutostart = document.getElementById('btnAutostart');
+  btnAutostart.addEventListener('click', () => {
+    sendIpc({ cmd: 'set_autostart', enabled: !state.autostart });
+  });
+
+  // Global hooks called from Rust
+  window.__macbarSetCollapsing = () => {
+    document.documentElement.setAttribute('data-collapsing', 'true');
+  };
+
+  window.__macbarSetExpanded = (expanded) => {
+    state.expanded = expanded;
+    document.documentElement.setAttribute('data-collapsing', 'false');
+    document.documentElement.setAttribute('data-expanded', expanded ? 'true' : 'false');
+  };
+
+  window.__macbarConfig = (cfg, expanded, autostartEnabled) => {
+    state.config = cfg;
+    state.expanded = expanded;
+    if (typeof autostartEnabled === 'boolean') {
+      state.autostart = autostartEnabled;
+    }
+    document.documentElement.setAttribute('data-theme', cfg.theme);
+    document.documentElement.setAttribute('data-tone', cfg.tone);
+    document.documentElement.setAttribute('data-expanded', expanded ? 'true' : 'false');
+    document.documentElement.setAttribute('data-docked', cfg.docked_top_center ? 'true' : 'false');
+    if (typeof cfg.opacity === 'number') {
+      applyOpacityUI(cfg.opacity);
+    }
+
+    document.getElementById('btnTheme').textContent = cfg.theme === 'liquid' ? 'Liquid' : 'Frosted';
+    document.getElementById('btnTone').textContent = cfg.tone === 'dark' ? '☾' : '☀';
+    document.getElementById('btnTrigger').textContent = cfg.trigger_mode === 'hover' ? 'Hover' : 'Click';
+    document.getElementById('btnPin').classList.toggle('active', !!cfg.pinned);
+    document.getElementById('btnCenter').classList.toggle('active', !!cfg.docked_top_center);
+    btnAutostart.classList.toggle('active', !!state.autostart);
+    btnAutostart.textContent = state.autostart ? 'At Login: On' : 'At Login: Off';
+  };
+
+  let toastTimer = null;
+  window.__macbarToast = (msg) => {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2100);
+  };
+
+  window.__macbarTelemetry = (s) => {
+    state.lastSnap = s;
+    renderPill(s);
+    renderSystem(s);
+    renderDev(s);
+    renderFooter(s);
+  };
+
+  function renderPill(s) {
+    const cpu = Math.round(s.cpu.total_percent);
+    const mem = Math.round(s.memory.used_percent);
+    const rootDisk = s.disks[0];
+    const freeGb = rootDisk ? (rootDisk.available_bytes / 1e9) : 0;
+
+    document.getElementById('pillCpu').textContent = `${cpu}%`;
+    const cpuDot = document.getElementById('pillCpuDot');
+    const cpuCol = cpu > 80 ? 'var(--accent-danger)' : cpu > 50 ? 'var(--accent-disk)' : 'var(--accent-cpu)';
+    cpuDot.style.color = cpuCol;
+    cpuDot.style.background = cpuCol;
+
+    document.getElementById('pillMem').textContent = `${mem}%`;
+    document.getElementById('pillDisk').textContent = freeGb >= 1000
+      ? `${(freeGb / 1000).toFixed(1)}T`
+      : `${Math.round(freeGb)}G`;
+    document.getElementById('pillNet').textContent = `↓${fmtCompactRate(s.network.rx_bytes_per_sec)}`;
+
+    const portsPill = document.getElementById('pillPorts');
+    if (s.dev_ports && s.dev_ports.length > 0) {
+      portsPill.style.display = 'inline-flex';
+      portsPill.textContent = `⚡${s.dev_ports.length}`;
+    } else {
+      portsPill.style.display = 'none';
+    }
+  }
+
+  function renderSystem(s) {
+    document.getElementById('hudHost').textContent = `${s.hostname} · ${s.os_version}`;
+
+    // CPU
+    document.getElementById('cpuPct').textContent = s.cpu.total_percent.toFixed(1);
+    document.getElementById('cpuCores').textContent = `${s.cpu.core_count} cores`;
+    document.getElementById('cpuLoad').textContent =
+      `Load ${s.cpu.load_one.toFixed(2)} · ${s.cpu.load_five.toFixed(2)} · ${s.cpu.load_fifteen.toFixed(2)}`;
+    renderAreaSparkline('sparkCpu', s.history.cpu, 100, 'var(--accent-cpu)', 'cpuGrad');
+
+    const coresRow = document.getElementById('coresRow');
+    const cores = s.cpu.per_core || [];
+    if (coresRow.childElementCount !== cores.length) {
+      coresRow.innerHTML = cores.map(() => '<div class="core-bar"><div class="core-fill"></div></div>').join('');
+    }
+    cores.forEach((pct, i) => {
+      const fill = coresRow.children[i]?.firstElementChild;
+      if (fill) {
+        fill.style.height = `${Math.max(8, Math.min(100, pct))}%`;
+      }
+    });
+
+    // Memory
+    document.getElementById('memPct').textContent = s.memory.used_percent.toFixed(1);
+    document.getElementById('memUsageLine').textContent =
+      `${fmtGB(s.memory.used_bytes)} / ${fmtGB(s.memory.total_bytes)}`;
+
+    const tot = Math.max(1, s.memory.total_bytes);
+    const activeW = Math.min(100, (s.memory.active_bytes / tot) * 100);
+    const wiredW = Math.min(100 - activeW, (s.memory.wired_bytes / tot) * 100);
+    const compW = Math.min(100 - activeW - wiredW, (s.memory.compressed_bytes / tot) * 100);
+    document.getElementById('memBarActive').style.width = `${activeW.toFixed(1)}%`;
+    document.getElementById('memBarWired').style.width = `${wiredW.toFixed(1)}%`;
+    document.getElementById('memBarComp').style.width = `${compW.toFixed(1)}%`;
+    document.getElementById('memWired').textContent = `Wired ${fmtGB(s.memory.wired_bytes)}`;
+    document.getElementById('memComp').textContent = `Comp ${fmtGB(s.memory.compressed_bytes)}`;
+    document.getElementById('memSwap').textContent = s.memory.swap_total_bytes > 0
+      ? `Swap ${fmtGB(s.memory.swap_used_bytes)} / ${fmtGB(s.memory.swap_total_bytes)}`
+      : 'Swap 0.0 GB';
+
+    const mp = document.getElementById('memPressure');
+    mp.textContent = s.memory.pressure;
+    mp.className = 'pressure-pill ' + (
+      s.memory.pressure === 'Critical' ? 'pressure-critical' :
+      s.memory.pressure === 'Elevated' ? 'pressure-elevated' : 'pressure-nominal'
+    );
+
+    // Storage & Drives
+    document.getElementById('diskIo').textContent =
+      `R ${s.disk_read_mbps.toFixed(1)} · W ${s.disk_write_mbps.toFixed(1)} MB/s`;
+    const diskList = document.getElementById('diskList');
+    if (s.disks && s.disks.length > 0) {
+      diskList.innerHTML = s.disks.slice(0, 3).map((d) => {
+        const pct = Math.min(100, Math.max(0, d.used_percent));
+        const fillGrad = pct > 88
+          ? 'linear-gradient(90deg, #ff9f43, #ff6b7a)'
+          : 'linear-gradient(90deg, var(--accent-cpu), var(--accent-disk))';
+        return `
+          <div class="disk-row">
+            <div class="disk-meta">
+              <span class="disk-name">${esc(d.name)} <span class="fs-tag">${esc(d.fs_type || 'APFS')}</span></span>
+              <span class="disk-space"><strong>${fmtDiskGB(d.available_bytes)}</strong> free / ${fmtDiskGB(d.total_bytes)} (${pct.toFixed(0)}%)</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct.toFixed(1)}%; background:${fillGrad};"></div>
+            </div>
+          </div>`;
+      }).join('');
+    } else {
+      diskList.innerHTML = '<div class="empty-state">No mounted volumes found</div>';
+    }
+
+    // Network
+    document.getElementById('netIface').textContent = `${s.network.interface_name} · ${s.network.local_ip}`;
+    document.getElementById('netDown').textContent = fmtRate(s.network.rx_bytes_per_sec);
+    document.getElementById('netUp').textContent = fmtRate(s.network.tx_bytes_per_sec);
+    document.getElementById('netSession').textContent =
+      `Session ↓ ${fmtBytes(s.network.session_rx_bytes)} · ↑ ${fmtBytes(s.network.session_tx_bytes)}`;
+    document.getElementById('netVpn').textContent = s.network.vpn_active ? '🛡 Tunnel Active' : 'Direct';
+    renderDualSparkline('sparkNet', s.history.net_down_kbps, s.history.net_up_kbps);
+  }
+
+  function renderDev(s) {
+    const ports = s.dev_ports || [];
+    document.getElementById('tabPortCount').textContent = String(ports.length);
+
+    const rt = s.dev_runtime;
+    const rtBadge = document.getElementById('devRuntimeBadge');
+    if (rt && rt.runtime_name) {
+      rtBadge.textContent = rt.docker_running
+        ? `${rt.runtime_name}: ${rt.container_count} running`
+        : `${rt.runtime_name}: idle`;
+    } else {
+      rtBadge.textContent = 'Local TCP';
+    }
+
+    const portsList = document.getElementById('portsList');
+    if (ports.length === 0) {
+      portsList.innerHTML = '<div class="empty-state">No active dev servers listening on TCP ports</div>';
+    } else {
+      portsList.innerHTML = ports.map((p) => `
+        <div class="dev-row">
+          <div class="dev-left">
+            <span class="port-num">:${p.port}</span>
+            <span class="cat-pill">${esc(p.category)}</span>
+            <span class="proc-name" title="${esc(p.process)} (${esc(p.bind_addr)})">${esc(p.process)}</span>
+            <span class="pid-txt">#${p.pid}</span>
+          </div>
+          <div class="row-actions">
+            <button class="mini-act" onclick="openLocalPort(${p.port})">Open ↗</button>
+            <button class="mini-act kill" onclick="killPid(${p.pid})">Kill</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    renderProcesses(s);
+  }
+
+  function renderProcesses(s) {
+    const list = state.procSort === 'cpu' ? s.top_cpu_processes : s.top_mem_processes;
+    const procList = document.getElementById('procList');
+    if (!list || list.length === 0) {
+      procList.innerHTML = '<div class="empty-state">No active processes</div>';
+      return;
+    }
+    procList.innerHTML = list.map((p) => `
+      <div class="dev-row">
+        <div class="dev-left">
+          <span class="proc-name" title="${esc(p.name)}">${esc(p.name)}</span>
+          <span class="pid-txt">#${p.pid}</span>
+        </div>
+        <div class="row-actions" style="gap:8px; font-family:var(--font-mono); font-size:10.5px;">
+          <span style="color:var(--accent-cpu);">${p.cpu_percent.toFixed(1)}%</span>
+          <span style="color:var(--accent-mem);">${fmtMemMB(p.memory_bytes)}</span>
+          <button class="mini-act kill" onclick="killPid(${p.pid})">×</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderFooter(s) {
+    const chip = (s.cpu.brand || 'Apple Silicon').replace('Apple ', '');
+    document.getElementById('footChip').textContent = chip;
+
+    const th = document.getElementById('footThermal');
+    const thermalStr = String(s.thermal || 'Nominal');
+    th.textContent = thermalStr;
+    th.className = 'pressure-pill ' + (
+      thermalStr === 'Critical' || thermalStr === 'Serious' ? 'pressure-critical' :
+      thermalStr === 'Fair' ? 'pressure-elevated' : 'pressure-nominal'
+    );
+
+    const battEl = document.getElementById('footBattery');
+    if (s.battery) {
+      battEl.style.display = 'inline';
+      const icon = s.battery.state.toLowerCase().includes('charg') ? '⚡' : '🔋';
+      battEl.textContent = `${icon} ${s.battery.percent}%`;
+    } else {
+      battEl.style.display = 'none';
+    }
+
+    document.getElementById('footUptime').textContent = `Up ${fmtUptime(s.uptime_secs)}`;
+  }
+
+  window.openLocalPort = (port) => sendIpc({ cmd: 'open_url', url: `http://localhost:${port}` });
+  window.killPid = (pid) => sendIpc({ cmd: 'kill_pid', pid });
+
+  // SVG Sparklines
+  function renderAreaSparkline(svgId, values, maxFixed, strokeColor, gradId) {
+    const svg = document.getElementById(svgId);
+    if (!svg || !values || values.length < 2) return;
+    const w = 180, h = 36;
+    const maxVal = maxFixed || Math.max(10, ...values);
+    const step = w / (values.length - 1);
+    const pts = values.map((v, i) => {
+      const x = (i * step).toFixed(1);
+      const y = (h - 2 - (Math.min(v, maxVal) / maxVal) * (h - 5)).toFixed(1);
+      return `${x},${y}`;
+    });
+    const area = `M0,${h} L${pts.join(' L')} L${w},${h} Z`;
+    const line = `M${pts.join(' L')}`;
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${strokeColor}" stop-opacity="0.42" />
+          <stop offset="100%" stop-color="${strokeColor}" stop-opacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d="${area}" fill="url(#${gradId})" />
+      <path d="${line}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    `;
+  }
+
+  function renderDualSparkline(svgId, downVals, upVals) {
+    const svg = document.getElementById(svgId);
+    if (!svg || !downVals || downVals.length < 2) return;
+    const w = 360, h = 32;
+    const peak = Math.max(20, ...downVals, ...(upVals || []));
+    const mkPath = (vals) => {
+      const step = w / (vals.length - 1);
+      return vals.map((v, i) => {
+        const x = (i * step).toFixed(1);
+        const y = (h - 2 - (Math.min(v, peak) / peak) * (h - 5)).toFixed(1);
+        return `${x},${y}`;
+      });
+    };
+    const dPts = mkPath(downVals);
+    const uPts = mkPath(upVals || downVals.map(() => 0));
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="netDownGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent-down)" stop-opacity="0.32" />
+          <stop offset="100%" stop-color="var(--accent-down)" stop-opacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d="M0,${h} L${dPts.join(' L')} L${w},${h} Z" fill="url(#netDownGrad)" />
+      <path d="M${dPts.join(' L')}" fill="none" stroke="var(--accent-down)" stroke-width="2" stroke-linecap="round" />
+      <path d="M${uPts.join(' L')}" fill="none" stroke="var(--accent-up)" stroke-width="1.6" stroke-dasharray="3 2.5" stroke-linecap="round" />
+    `;
+  }
+
+  // Formatters
+  function fmtGB(bytes) {
+    const gb = bytes / (1024 * 1024 * 1024);
+    return gb >= 100 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
+  }
+  function fmtDiskGB(bytes) {
+    // Match macOS Finder & Storage Settings (decimal GB)
+    const gb = bytes / 1e9;
+    return gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : gb >= 100 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
+  }
+  function fmtMemMB(bytes) {
+    const mb = bytes / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(1)}G` : `${Math.round(mb)}M`;
+  }
+  function fmtBytes(bytes) {
+    if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+    if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1e3)} KB`;
+  }
+  function fmtRate(bps) {
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+    if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    return `${Math.round(bps)} B/s`;
+  }
+  function fmtCompactRate(bps) {
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)}M`;
+    if (bps >= 1024) return `${Math.round(bps / 1024)}K`;
+    return `${Math.round(bps)}B`;
+  }
+  function fmtUptime(secs) {
+    const d = Math.floor(secs / 86400);
+    const h = Math.floor((secs % 86400) / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+  function esc(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  // Signal Rust backend that DOM & handlers are ready
+  sendIpc({ cmd: 'ready' });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1015 @@
+mod autostart;
+mod config;
+mod macos;
+mod telemetry;
+
+use config::{AppConfig, GlassTheme, GlassTone, TriggerMode};
+use serde::Deserialize;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::unix::io::AsRawFd;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::event::{Event, StartCause};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::macos::WindowExtMacOS;
+use tao::window::WindowBuilder;
+use telemetry::TelemetryHub;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIconBuilder};
+use wry::WebViewBuilder;
+
+// Compact pill sized at 24px tall so it nests dead-center inside macOS's 30px menu bar!
+const PILL_WIDTH: f64 = 352.0;
+const PILL_HEIGHT: f64 = 24.0;
+const HUD_WIDTH: f64 = 444.0;
+const HUD_HEIGHT: f64 = 594.0;
+
+const PILL_RADIUS: f64 = 12.0;
+const HUD_RADIUS: f64 = 22.0;
+
+const HOVER_OPEN_DELAY: Duration = Duration::from_millis(180);
+const HOVER_CLOSE_GRACE: Duration = Duration::from_millis(360);
+const DRAG_THRESHOLD_PX: f64 = 3.5;
+
+// Waterfall morph animation durations (120Hz frame-interpolated in Rust!)
+const EXPAND_ANIM_MS: f64 = 290.0;
+const COLLAPSE_ANIM_MS: f64 = 220.0;
+
+const INDEX_HTML: &str = include_str!("../assets/index.html");
+
+#[derive(Debug)]
+enum UserEvent {
+    Ipc(String),
+    TrayMenu(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum IpcCommand {
+    Ready,
+    PointerDown { allow_click_toggle: bool },
+    ToggleExpand,
+    SetTheme { theme: GlassTheme },
+    SetTone { tone: GlassTone },
+    SetOpacity { opacity: f64, persist: bool },
+    SetTrigger { mode: TriggerMode },
+    SetAutostart { enabled: bool },
+    TogglePin,
+    SnapTopCenter,
+    OpenUrl { url: String },
+    KillPid { pid: u32 },
+    CopyReport { text: String },
+    Quit,
+}
+
+struct DragSession {
+    allow_click_toggle: bool,
+    active: bool,
+    start_cursor: (f64, f64),
+    start_win_origin: (f64, f64),
+    win_size: (f64, f64),
+    started_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct MorphAnim {
+    expanding: bool,
+    started_at: Instant,
+    duration_ms: f64,
+    from_progress: f64,
+    to_progress: f64,
+}
+
+struct WindowState {
+    /// Logical target expanded state (true = expanded or expanding, false = collapsed or collapsing).
+    expanded: bool,
+    /// Current interpolated morph progress in `0.0` (pill) .. `1.0` (full HUD).
+    morph_progress: f64,
+    anim: Option<MorphAnim>,
+    drag: Option<DragSession>,
+    pill_x: f64,
+    pill_y: f64,
+    hover_entered_at: Option<Instant>,
+    hover_exited_at: Option<Instant>,
+}
+
+fn main() {
+    let self_test_dir: Option<String> = std::env::args()
+        .skip_while(|a| a != "--self-test")
+        .nth(1);
+
+    // Ensure only one live MacBar instance runs at a time (prevents duplicate pills across login + manual open)
+    let _instance_lock = if self_test_dir.is_none() {
+        match acquire_single_instance_lock() {
+            Some(lock) => Some(lock),
+            None => {
+                eprintln!("MacBar is already running.");
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut cfg = AppConfig::load();
+    let telemetry = TelemetryHub::start();
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    // Hide Dock icon and allow floating seamlessly over Fullscreen spaces
+    macos::configure_accessory_app();
+
+    // Determine initial pill position (top-center docked or saved custom coordinates)
+    let (init_x, init_y) = if cfg.docked_top_center {
+        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
+    } else if let (Some(cx), Some(cy)) = (cfg.custom_x, cfg.custom_y) {
+        clamp_pill_to_screen(cx, cy)
+    } else {
+        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
+    };
+
+    let window = WindowBuilder::new()
+        .with_title("MacBar")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top(true)
+        .with_resizable(false)
+        .with_inner_size(LogicalSize::new(PILL_WIDTH, PILL_HEIGHT))
+        .with_position(LogicalPosition::new(init_x, init_y))
+        .build(&event_loop)
+        .expect("failed to build MacBar window");
+
+    let ipc_proxy = proxy.clone();
+    let is_self_test = self_test_dir.is_some();
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_accept_first_mouse(true)
+        .with_custom_protocol("macbar".into(), move |_webview_id, _request| {
+            wry::http::Response::builder()
+                .header(wry::http::header::CONTENT_TYPE, "text/html; charset=utf-8")
+                .body(std::borrow::Cow::Borrowed(INDEX_HTML.as_bytes()))
+                .unwrap()
+        })
+        .with_url("macbar://localhost/")
+        .with_on_page_load_handler(move |ev, url| {
+            if is_self_test {
+                let kind = match ev {
+                    wry::PageLoadEvent::Started => "Started",
+                    wry::PageLoadEvent::Finished => "Finished",
+                };
+                eprintln!("[self-test] page_load={kind} url={url}");
+            }
+        })
+        .with_ipc_handler(move |req| {
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
+        })
+        .build(&window)
+        .expect("failed to create MacBar WebView");
+
+    let ns_window_ptr = window.ns_window();
+    let docked_collapsed = cfg.docked_top_center && !cfg.pinned;
+    macos::configure_glass_window(
+        ns_window_ptr,
+        &cfg.theme,
+        &cfg.tone,
+        cfg.opacity,
+        PILL_RADIUS,
+        docked_collapsed,
+    );
+    macos::set_window_frame_top_left(ns_window_ptr, init_x, init_y, PILL_WIDTH, PILL_HEIGHT, false);
+
+    let (_tray_icon, autostart_menu_item) = setup_tray_icon(proxy.clone());
+
+    let mut state = WindowState {
+        expanded: false,
+        morph_progress: 0.0,
+        anim: None,
+        drag: None,
+        pill_x: init_x,
+        pill_y: init_y,
+        hover_entered_at: None,
+        hover_exited_at: None,
+    };
+
+    if cfg.pinned && self_test_dir.is_none() {
+        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+    }
+
+    let mut last_telemetry_push = Instant::now() - Duration::from_secs(5);
+    let mut webview_ready = false;
+    let started_at = Instant::now();
+    let mut self_test_stage: u8 = 0;
+
+    event_loop.run(move |event, _, control_flow| {
+        // 120Hz (8ms) cadence while animating the waterfall morph OR dragging; 40ms idle
+        let high_fps = state.drag.is_some() || state.anim.is_some();
+        let tick = if high_fps {
+            Duration::from_millis(8)
+        } else {
+            Duration::from_millis(40)
+        };
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + tick);
+
+        match event {
+            Event::NewEvents(StartCause::Init) => {}
+
+            Event::UserEvent(UserEvent::Ipc(raw)) => {
+                if self_test_dir.is_some() {
+                    eprintln!("[self-test] IPC received: {raw}");
+                }
+                if let Ok(cmd) = serde_json::from_str::<IpcCommand>(&raw) {
+                    match cmd {
+                        IpcCommand::Ready => {
+                            webview_ready = true;
+                            push_config(&webview, &cfg, state.expanded);
+                            push_telemetry(&webview, &telemetry);
+                        }
+                        IpcCommand::PointerDown { allow_click_toggle } => {
+                            let cursor = macos::global_cursor_position();
+                            let (wx, wy, ww, wh) = macos::get_window_frame_top_left(ns_window_ptr);
+                            state.hover_entered_at = None;
+                            state.hover_exited_at = None;
+                            state.anim = None;
+                            state.drag = Some(DragSession {
+                                allow_click_toggle,
+                                active: false,
+                                start_cursor: cursor,
+                                start_win_origin: (wx, wy),
+                                win_size: (ww, wh),
+                                started_at: Instant::now(),
+                            });
+                        }
+                        IpcCommand::ToggleExpand => {
+                            if state.expanded {
+                                cfg.pinned = false;
+                                cfg.save();
+                                start_collapse(&webview, &mut state);
+                            } else {
+                                start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                                push_config(&webview, &cfg, state.expanded);
+                            }
+                        }
+                        IpcCommand::SetTheme { theme } => {
+                            cfg.theme = theme;
+                            cfg.save();
+                            refresh_chrome(ns_window_ptr, &cfg, &state);
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                        IpcCommand::SetTone { tone } => {
+                            cfg.tone = tone;
+                            cfg.save();
+                            refresh_chrome(ns_window_ptr, &cfg, &state);
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                        IpcCommand::SetOpacity { opacity, persist } => {
+                            cfg.opacity = opacity.clamp(0.0, 1.0);
+                            if persist {
+                                cfg.save();
+                            }
+                            refresh_chrome(ns_window_ptr, &cfg, &state);
+                            if persist {
+                                push_config(&webview, &cfg, state.expanded);
+                            }
+                        }
+                        IpcCommand::SetTrigger { mode } => {
+                            cfg.trigger_mode = mode;
+                            cfg.save();
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                        IpcCommand::SetAutostart { enabled } => {
+                            match autostart::set_enabled(enabled) {
+                                Ok(()) => {
+                                    autostart_menu_item.set_checked(enabled);
+                                    push_config(&webview, &cfg, state.expanded);
+                                    let msg = if enabled {
+                                        "Launch at Login enabled"
+                                    } else {
+                                        "Launch at Login disabled"
+                                    };
+                                    notify_toast(&webview, msg);
+                                }
+                                Err(err) => {
+                                    notify_toast(&webview, &format!("Auto-start error: {err}"));
+                                    push_config(&webview, &cfg, state.expanded);
+                                }
+                            }
+                        }
+                        IpcCommand::TogglePin => {
+                            cfg.pinned = !cfg.pinned;
+                            cfg.save();
+                            if cfg.pinned && !state.expanded {
+                                start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                            }
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                        IpcCommand::SnapTopCenter => {
+                            snap_to_top_center(ns_window_ptr, &webview, &mut cfg, &mut state);
+                        }
+                        IpcCommand::OpenUrl { url } => {
+                            if url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:") {
+                                let _ = Command::new("/usr/bin/open").arg(&url).spawn();
+                            }
+                        }
+                        IpcCommand::KillPid { pid } => {
+                            if telemetry::dev::kill_process_gracefully(pid) {
+                                notify_toast(&webview, &format!("Sent SIGTERM to PID {pid}"));
+                            } else {
+                                notify_toast(&webview, &format!("Could not signal PID {pid}"));
+                            }
+                        }
+                        IpcCommand::CopyReport { text } => {
+                            copy_to_clipboard(&text);
+                            notify_toast(&webview, "Developer snapshot copied");
+                        }
+                        IpcCommand::Quit => {
+                            *control_flow = ControlFlow::Exit;
+                        }
+                    }
+                }
+            }
+
+            Event::UserEvent(UserEvent::TrayMenu(id)) => match id.as_str() {
+                "toggle" => {
+                    if state.expanded {
+                        cfg.pinned = false;
+                        cfg.save();
+                        start_collapse(&webview, &mut state);
+                    } else {
+                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                        push_config(&webview, &cfg, state.expanded);
+                    }
+                }
+                "snap" => {
+                    snap_to_top_center(ns_window_ptr, &webview, &mut cfg, &mut state);
+                }
+                "theme_liquid" => {
+                    cfg.theme = GlassTheme::Liquid;
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "theme_frosted" => {
+                    cfg.theme = GlassTheme::Frosted;
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "toggle_tone" => {
+                    cfg.tone = match cfg.tone {
+                        GlassTone::Dark => GlassTone::Light,
+                        GlassTone::Light => GlassTone::Dark,
+                    };
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "opacity_low" => {
+                    cfg.opacity = 0.20;
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "opacity_mid" => {
+                    cfg.opacity = 0.45;
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "opacity_high" => {
+                    cfg.opacity = 0.80;
+                    cfg.save();
+                    refresh_chrome(ns_window_ptr, &cfg, &state);
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "toggle_trigger" => {
+                    cfg.trigger_mode = match cfg.trigger_mode {
+                        TriggerMode::Hover => TriggerMode::Click,
+                        TriggerMode::Click => TriggerMode::Hover,
+                    };
+                    cfg.save();
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "toggle_autostart" => {
+                    let target = !autostart::is_enabled();
+                    match autostart::set_enabled(target) {
+                        Ok(()) => {
+                            autostart_menu_item.set_checked(target);
+                            push_config(&webview, &cfg, state.expanded);
+                            notify_toast(
+                                &webview,
+                                if target {
+                                    "Launch at Login enabled"
+                                } else {
+                                    "Launch at Login disabled"
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            autostart_menu_item.set_checked(autostart::is_enabled());
+                            notify_toast(&webview, &format!("Auto-start error: {err}"));
+                        }
+                    }
+                }
+                "toggle_pin" => {
+                    cfg.pinned = !cfg.pinned;
+                    cfg.save();
+                    if cfg.pinned && !state.expanded {
+                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                    }
+                    push_config(&webview, &cfg, state.expanded);
+                }
+                "quit" => {
+                    *control_flow = ControlFlow::Exit;
+                }
+                _ => {}
+            },
+
+            Event::MainEventsCleared => {
+                // 0. Step the smooth 120Hz waterfall morph animation
+                step_morph_animation(ns_window_ptr, &webview, &cfg, &mut state);
+
+                // Automated live verification mode (`--self-test <dir>`)
+                if let Some(ref out_dir) = self_test_dir {
+                    let elapsed = started_at.elapsed();
+                    if elapsed >= Duration::from_secs(7) {
+                        eprintln!("[self-test] TIMEOUT stage={self_test_stage}");
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    if self_test_stage == 0 && webview_ready && elapsed >= Duration::from_millis(1200) {
+                        push_telemetry(&webview, &telemetry);
+                        // Verify hover stability: cursor parked at pill center stays inside at EVERY morph stage!
+                        let cx = state.pill_x + PILL_WIDTH / 2.0;
+                        let cy = state.pill_y + PILL_HEIGHT / 2.0;
+                        let mut hover_stable = true;
+                        for step in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                            let frame = interpolated_frame(state.pill_x, state.pill_y, step);
+                            if !is_cursor_inside_macbar(cx, cy, frame, state.pill_x, state.pill_y, step > 0.05) {
+                                hover_stable = false;
+                            }
+                        }
+                        eprintln!("VERIFY_HOVER_STABLE={hover_stable}");
+
+                        // Trigger real waterfall expand animation
+                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                        push_config(&webview, &cfg, state.expanded);
+                        self_test_stage = 1;
+                    } else if self_test_stage == 1 && state.anim.is_none() && elapsed >= Duration::from_millis(2200) {
+                        let hud_png = format!("{out_dir}/verify_hud_liquid_v2.png");
+                        let (transp, native_glass, saved) =
+                            macos::verify_transparency_and_dump_png(ns_window_ptr, &hud_png);
+                        eprintln!("VERIFY_HUD_LIQUID transparent={transp} native_glass={native_glass} saved={saved} morph={:.2}", state.morph_progress);
+
+                        // Test opacity slider at high opacity (0.85) + Frosted Glass
+                        cfg.opacity = 0.85;
+                        cfg.theme = GlassTheme::Frosted;
+                        refresh_chrome(ns_window_ptr, &cfg, &state);
+                        push_config(&webview, &cfg, state.expanded);
+                        self_test_stage = 2;
+                    } else if self_test_stage == 2 && elapsed >= Duration::from_millis(3100) {
+                        let frosted_png = format!("{out_dir}/verify_hud_frosted_v2.png");
+                        let (transp, native_glass, saved) =
+                            macos::verify_transparency_and_dump_png(ns_window_ptr, &frosted_png);
+                        eprintln!("VERIFY_HUD_FROSTED transparent={transp} native_glass={native_glass} saved={saved}");
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    return;
+                }
+
+                // 1. Native 120Hz cursor-delta window dragging!
+                if let Some(mut drag) = state.drag.take() {
+                    let (mx, my) = macos::global_cursor_position();
+                    let dx = mx - drag.start_cursor.0;
+                    let dy = my - drag.start_cursor.1;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let mouse_down = macos::is_left_mouse_down();
+
+                    if !drag.active && dist >= DRAG_THRESHOLD_PX {
+                        drag.active = true;
+                        if cfg.docked_top_center && !state.expanded {
+                            cfg.docked_top_center = false;
+                            refresh_chrome(ns_window_ptr, &cfg, &state);
+                        }
+                    }
+
+                    if drag.active {
+                        let nx = (drag.start_win_origin.0 + dx).round();
+                        let ny = (drag.start_win_origin.1 + dy).round();
+                        macos::set_window_frame_top_left(
+                            ns_window_ptr,
+                            nx,
+                            ny,
+                            drag.win_size.0,
+                            drag.win_size.1,
+                            false,
+                        );
+                    }
+
+                    if mouse_down {
+                        state.drag = Some(drag);
+                    } else if drag.active {
+                        let (fx, fy, fw, _fh) = macos::get_window_frame_top_left(ns_window_ptr);
+                        let new_pill_x = if state.expanded {
+                            fx + (fw - PILL_WIDTH) / 2.0
+                        } else {
+                            fx
+                        };
+                        let new_pill_y = fy;
+
+                        let (dock_x, dock_y) = macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT);
+                        let near_dock =
+                            (new_pill_x - dock_x).abs() < 34.0 && (new_pill_y - dock_y).abs() < 24.0;
+
+                        if near_dock {
+                            snap_to_top_center(ns_window_ptr, &webview, &mut cfg, &mut state);
+                        } else {
+                            let (cx, cy) = clamp_pill_to_screen(new_pill_x, new_pill_y);
+                            state.pill_x = cx;
+                            state.pill_y = cy;
+                            cfg.docked_top_center = false;
+                            cfg.custom_x = Some(cx);
+                            cfg.custom_y = Some(cy);
+                            cfg.save();
+                            refresh_chrome(ns_window_ptr, &cfg, &state);
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                    } else if drag.allow_click_toggle && drag.started_at.elapsed() < Duration::from_millis(380) {
+                        if state.expanded {
+                            cfg.pinned = false;
+                            cfg.save();
+                            start_collapse(&webview, &mut state);
+                        } else {
+                            start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                            push_config(&webview, &cfg, state.expanded);
+                        }
+                    }
+                }
+
+                // 2. Rock-solid hover tracking (NEVER oscillates because top stays anchored at pill_y
+                // AND hit-test covers the union of current window frame + pill anchor!)
+                if state.drag.is_none() && !cfg.pinned {
+                    let (mx, my) = macos::global_cursor_position();
+                    let cur_frame = macos::get_window_frame_top_left(ns_window_ptr);
+                    let inside = is_cursor_inside_macbar(
+                        mx,
+                        my,
+                        cur_frame,
+                        state.pill_x,
+                        state.pill_y,
+                        state.expanded || state.morph_progress > 0.05,
+                    );
+
+                    if cfg.trigger_mode == TriggerMode::Hover {
+                        if inside {
+                            state.hover_exited_at = None;
+                            if !state.expanded && !macos::is_left_mouse_down() {
+                                // If cursor returns mid-collapse, immediately reverse back into waterfall open!
+                                if state.anim.is_some() {
+                                    start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                                    push_config(&webview, &cfg, state.expanded);
+                                } else {
+                                    let entered = *state.hover_entered_at.get_or_insert_with(Instant::now);
+                                    if entered.elapsed() >= HOVER_OPEN_DELAY {
+                                        start_expand(ns_window_ptr, &webview, &cfg, &mut state);
+                                        push_config(&webview, &cfg, state.expanded);
+                                    }
+                                }
+                            }
+                        } else {
+                            state.hover_entered_at = None;
+                            if state.expanded && !macos::is_left_mouse_down() {
+                                let exited = *state.hover_exited_at.get_or_insert_with(Instant::now);
+                                if exited.elapsed() >= HOVER_CLOSE_GRACE {
+                                    start_collapse(&webview, &mut state);
+                                }
+                            }
+                        }
+                    } else if cfg.trigger_mode == TriggerMode::Click && state.expanded {
+                        if !inside && macos::is_left_mouse_down() {
+                            start_collapse(&webview, &mut state);
+                        }
+                    }
+                }
+
+                // 3. Push fresh telemetry snapshot every ~1s
+                if webview_ready && last_telemetry_push.elapsed() >= Duration::from_millis(cfg.refresh_ms.max(500)) {
+                    push_telemetry(&webview, &telemetry);
+                    last_telemetry_push = Instant::now();
+                }
+            }
+
+            _ => {}
+        }
+    });
+}
+
+/// Checks if the cursor is inside the current MacBar frame OR its top-bar pill anchor zone.
+/// Using the union guarantees zero show-up-and-gone flicker while hovering the pill or morphing.
+fn is_cursor_inside_macbar(
+    mx: f64,
+    my: f64,
+    win_frame: (f64, f64, f64, f64),
+    pill_x: f64,
+    pill_y: f64,
+    is_open: bool,
+) -> bool {
+    let (wx, wy, ww, wh) = win_frame;
+    let pad = if is_open { 16.0 } else { 5.0 };
+    let in_win = mx >= wx - pad
+        && mx <= wx + ww + pad
+        && my >= wy - pad
+        && my <= wy + wh + pad;
+
+    if in_win {
+        return true;
+    }
+
+    if is_open {
+        // Also include the original pill anchor rectangle so keeping the cursor stationary on the pill never triggers collapse
+        let in_pill = mx >= pill_x - 8.0
+            && mx <= pill_x + PILL_WIDTH + 8.0
+            && my >= pill_y - 4.0
+            && my <= pill_y + PILL_HEIGHT + 12.0;
+        if in_pill {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Smooth quartic ease-out for liquid waterfall expansion; smooth ease-in-out for retraction.
+fn ease_waterfall(t: f64, expanding: bool) -> f64 {
+    let u = t.clamp(0.0, 1.0);
+    if expanding {
+        // Apple-style fluid deceleration curve: pours down smoothly and settles softly
+        1.0 - (1.0 - u).powi(4)
+    } else {
+        // Smooth cubic ease-in-out retraction upward
+        if u < 0.5 {
+            4.0 * u * u * u
+        } else {
+            1.0 - (-2.0 * u + 2.0).powi(3) / 2.0
+        }
+    }
+}
+
+/// Computes the exact interpolated window frame `(x, y, width, height)` for morph progress `p ∈ [0.0, 1.0]`.
+/// Top edge stays anchored directly at `pill_y` so the glass vessel pours straight down from the pill!
+fn interpolated_frame(pill_x: f64, pill_y: f64, p: f64) -> (f64, f64, f64, f64) {
+    let (ex, ey) = compute_expanded_origin(pill_x, pill_y);
+    // Width unfolds slightly ahead of height for a natural liquid-drop feel
+    let pw = (p * 1.35).min(1.0);
+    let ph = p;
+    let x = pill_x + (ex - pill_x) * pw;
+    let y = pill_y + (ey - pill_y) * ph;
+    let w = PILL_WIDTH + (HUD_WIDTH - PILL_WIDTH) * pw;
+    let h = PILL_HEIGHT + (HUD_HEIGHT - PILL_HEIGHT) * ph;
+    (x.round(), y.round(), w.round(), h.round())
+}
+
+fn start_expand(
+    ns_window_ptr: *mut std::ffi::c_void,
+    webview: &wry::WebView,
+    cfg: &AppConfig,
+    state: &mut WindowState,
+) {
+    state.expanded = true;
+    state.hover_entered_at = None;
+    state.hover_exited_at = None;
+
+    let remaining = (1.0 - state.morph_progress).clamp(0.15, 1.0);
+    state.anim = Some(MorphAnim {
+        expanding: true,
+        started_at: Instant::now(),
+        duration_ms: EXPAND_ANIM_MS * remaining,
+        from_progress: state.morph_progress,
+        to_progress: 1.0,
+    });
+
+    // Apply expanded shadow + glass style at start of waterfall pour
+    macos::update_window_chrome(
+        ns_window_ptr,
+        &cfg.theme,
+        &cfg.tone,
+        cfg.opacity,
+        PILL_RADIUS + (HUD_RADIUS - PILL_RADIUS) * state.morph_progress,
+        false,
+    );
+    let _ = webview.evaluate_script("window.__macbarSetExpanded && window.__macbarSetExpanded(true);");
+}
+
+fn start_collapse(webview: &wry::WebView, state: &mut WindowState) {
+    state.expanded = false;
+    state.hover_entered_at = None;
+    state.hover_exited_at = None;
+
+    let remaining = state.morph_progress.clamp(0.15, 1.0);
+    state.anim = Some(MorphAnim {
+        expanding: false,
+        started_at: Instant::now(),
+        duration_ms: COLLAPSE_ANIM_MS * remaining,
+        from_progress: state.morph_progress,
+        to_progress: 0.0,
+    });
+    // Trigger smooth content fade-out as the glass retracts upward
+    let _ = webview.evaluate_script("window.__macbarSetCollapsing && window.__macbarSetCollapsing();");
+}
+
+fn step_morph_animation(
+    ns_window_ptr: *mut std::ffi::c_void,
+    webview: &wry::WebView,
+    cfg: &AppConfig,
+    state: &mut WindowState,
+) {
+    let Some(anim) = state.anim.clone() else {
+        return;
+    };
+    let raw_t = (anim.started_at.elapsed().as_secs_f64() * 1000.0 / anim.duration_ms.max(1.0)).clamp(0.0, 1.0);
+    let eased = ease_waterfall(raw_t, anim.expanding);
+    let p = anim.from_progress + (anim.to_progress - anim.from_progress) * eased;
+    state.morph_progress = p;
+
+    let (fx, fy, fw, fh) = interpolated_frame(state.pill_x, state.pill_y, p);
+    let radius = PILL_RADIUS + (HUD_RADIUS - PILL_RADIUS) * p;
+    macos::set_corner_radius_fast(radius);
+    macos::set_window_frame_top_left(ns_window_ptr, fx, fy, fw, fh, false);
+
+    if raw_t >= 1.0 {
+        state.morph_progress = anim.to_progress;
+        state.anim = None;
+        if !anim.expanding {
+            let _ = webview.evaluate_script("window.__macbarSetExpanded && window.__macbarSetExpanded(false);");
+            push_config(webview, cfg, false);
+        }
+        refresh_chrome(ns_window_ptr, cfg, state);
+    }
+}
+
+fn refresh_chrome(ns_window_ptr: *mut std::ffi::c_void, cfg: &AppConfig, state: &WindowState) {
+    let radius = PILL_RADIUS + (HUD_RADIUS - PILL_RADIUS) * state.morph_progress;
+    let docked_collapsed = cfg.docked_top_center && !state.expanded && state.morph_progress < 0.05;
+    macos::update_window_chrome(
+        ns_window_ptr,
+        &cfg.theme,
+        &cfg.tone,
+        cfg.opacity,
+        radius,
+        docked_collapsed,
+    );
+}
+
+fn clamp_pill_to_screen(x: f64, y: f64) -> (f64, f64) {
+    let geom = macos::screen_geometry_for_point(x + PILL_WIDTH / 2.0, y + PILL_HEIGHT / 2.0);
+    let min_x = geom.x + 8.0;
+    let max_x = geom.x + geom.width - PILL_WIDTH - 8.0;
+    let min_y = geom.y + 2.0;
+    let max_y = geom.y + geom.height - PILL_HEIGHT - 12.0;
+    (x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y)))
+}
+
+/// Anchors the expanded HUD directly to `pill_y` so it pours downward seamlessly out of the pill
+/// with zero jump/gap (and flips upward cleanly only if dragged near the bottom edge of the screen).
+fn compute_expanded_origin(pill_x: f64, pill_y: f64) -> (f64, f64) {
+    let geom = macos::screen_geometry_for_point(pill_x + PILL_WIDTH / 2.0, pill_y + PILL_HEIGHT / 2.0);
+    let centered_x = pill_x - (HUD_WIDTH - PILL_WIDTH) / 2.0;
+    let min_x = geom.x + 12.0;
+    let max_x = geom.x + geom.width - HUD_WIDTH - 12.0;
+    let clamped_x = centered_x.clamp(min_x, max_x.max(min_x));
+
+    let bottom_limit = geom.y + geom.height - 14.0;
+    let expanded_y = if pill_y + HUD_HEIGHT <= bottom_limit {
+        pill_y
+    } else {
+        (pill_y + PILL_HEIGHT - HUD_HEIGHT).max(geom.y + 12.0)
+    };
+
+    (clamped_x.round(), expanded_y.round())
+}
+
+fn snap_to_top_center(
+    ns_window_ptr: *mut std::ffi::c_void,
+    webview: &wry::WebView,
+    cfg: &mut AppConfig,
+    state: &mut WindowState,
+) {
+    let (dx, dy) = macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT);
+    state.pill_x = dx;
+    state.pill_y = dy;
+    state.anim = None;
+    cfg.docked_top_center = true;
+    cfg.custom_x = None;
+    cfg.custom_y = None;
+    cfg.save();
+
+    let (fx, fy, fw, fh) = interpolated_frame(dx, dy, state.morph_progress);
+    refresh_chrome(ns_window_ptr, cfg, state);
+    macos::set_window_frame_top_left(ns_window_ptr, fx, fy, fw, fh, false);
+    push_config(webview, cfg, state.expanded);
+    notify_toast(webview, "Docked to Top Center");
+}
+
+fn push_telemetry(webview: &wry::WebView, hub: &TelemetryHub) {
+    let snap = hub.snapshot();
+    if let Ok(json) = serde_json::to_string(&snap) {
+        let script = format!("window.__macbarTelemetry && window.__macbarTelemetry({json});");
+        let _ = webview.evaluate_script(&script);
+    }
+}
+
+fn push_config(webview: &wry::WebView, cfg: &AppConfig, expanded: bool) {
+    if let Ok(cfg_json) = serde_json::to_string(cfg) {
+        let autostart_on = autostart::is_enabled();
+        let script = format!(
+            "window.__macbarConfig && window.__macbarConfig({cfg_json}, {}, {});",
+            if expanded { "true" } else { "false" },
+            if autostart_on { "true" } else { "false" }
+        );
+        let _ = webview.evaluate_script(&script);
+    }
+}
+
+fn acquire_single_instance_lock() -> Option<File> {
+    let dir = dirs::config_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
+        .join("macbar");
+    let _ = std::fs::create_dir_all(&dir);
+    let lock_path = dir.join("macbar.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(lock_path)
+        .ok()?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        Some(file)
+    } else {
+        None
+    }
+}
+
+fn notify_toast(webview: &wry::WebView, msg: &str) {
+    if let Ok(encoded) = serde_json::to_string(msg) {
+        let script = format!("window.__macbarToast && window.__macbarToast({encoded});");
+        let _ = webview.evaluate_script(&script);
+    }
+}
+
+fn copy_to_clipboard(text: &str) {
+    if let Ok(mut child) = Command::new("/usr/bin/pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+fn setup_tray_icon(proxy: EventLoopProxy<UserEvent>) -> (Option<tray_icon::TrayIcon>, CheckMenuItem) {
+    let menu = Menu::new();
+    let item_toggle = MenuItem::with_id("toggle", "Toggle HUD", true, None);
+    let item_snap = MenuItem::with_id("snap", "Snap to Top Center", true, None);
+    let item_liquid = MenuItem::with_id("theme_liquid", "Theme: Liquid Glass", true, None);
+    let item_frosted = MenuItem::with_id("theme_frosted", "Theme: Frosted Glass", true, None);
+    let item_tone = MenuItem::with_id("toggle_tone", "Switch Dark / Light Glass", true, None);
+    let item_op_low = MenuItem::with_id("opacity_low", "Opacity: 20% Crystal", true, None);
+    let item_op_mid = MenuItem::with_id("opacity_mid", "Opacity: 45% Balanced", true, None);
+    let item_op_high = MenuItem::with_id("opacity_high", "Opacity: 80% Rich", true, None);
+    let item_trigger = MenuItem::with_id("toggle_trigger", "Switch Hover / Click Mode", true, None);
+    let item_pin = MenuItem::with_id("toggle_pin", "Pin / Unpin HUD", true, None);
+    let item_autostart = CheckMenuItem::with_id(
+        "toggle_autostart",
+        "Launch at Login",
+        true,
+        autostart::is_enabled(),
+        None,
+    );
+    let item_quit = MenuItem::with_id("quit", "Quit MacBar", true, None);
+
+    let _ = menu.append_items(&[
+        &item_toggle,
+        &item_snap,
+        &PredefinedMenuItem::separator(),
+        &item_liquid,
+        &item_frosted,
+        &item_tone,
+        &PredefinedMenuItem::separator(),
+        &item_op_low,
+        &item_op_mid,
+        &item_op_high,
+        &PredefinedMenuItem::separator(),
+        &item_trigger,
+        &item_pin,
+        &item_autostart,
+        &PredefinedMenuItem::separator(),
+        &item_quit,
+    ]);
+
+    let icon = build_template_tray_icon();
+
+    MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+        let _ = proxy.send_event(UserEvent::TrayMenu(ev.id.0));
+    }));
+
+    let tray = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("MacBar — Liquid Glass System Monitor")
+        .with_icon(icon)
+        .with_icon_as_template(true)
+        .build()
+        .ok();
+
+    (tray, item_autostart)
+}
+
+fn build_template_tray_icon() -> Icon {
+    let size = 22usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let idx = (y * size + x) * 4;
+            let in_pill_y = y >= 5 && y <= 16;
+            let in_pill_x = x >= 2 && x <= 19;
+            let dx_l = (x as f32 - 7.0).min(0.0);
+            let dx_r = (x as f32 - 14.0).max(0.0);
+            let dy = y as f32 - 10.5;
+            let dist = (dx_l * dx_l + dx_r * dx_r + dy * dy).sqrt();
+
+            let is_border = (dist >= 4.2 && dist <= 5.6) && in_pill_x && in_pill_y;
+            let is_bar = (y >= 9 && y <= 12 && (x == 6 || x == 7))
+                || (y >= 7 && y <= 13 && (x == 10 || x == 11))
+                || (y >= 8 && y <= 12 && (x == 14 || x == 15));
+
+            if is_border || is_bar {
+                rgba[idx] = 255;
+                rgba[idx + 1] = 255;
+                rgba[idx + 2] = 255;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    Icon::from_rgba(rgba, size as u32, size as u32).expect("valid tray icon")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telemetry_collects_real_macos_metrics() {
+        let mut collector = telemetry::system::SystemCollector::new();
+        std::thread::sleep(Duration::from_millis(120));
+        let sample = collector.collect_fast();
+        assert!(sample.cpu.core_count >= 1, "expected at least 1 CPU core");
+        assert!(sample.memory.total_bytes > 0, "expected non-zero RAM");
+        assert!(!sample.disks.is_empty(), "expected at least 1 mounted disk");
+        assert!(!sample.hostname.is_empty(), "expected non-empty hostname");
+    }
+
+    #[test]
+    fn hover_stays_inside_throughout_waterfall_morph() {
+        let (dx, dy) = macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT);
+        let cx = dx + PILL_WIDTH / 2.0;
+        let cy = dy + PILL_HEIGHT / 2.0;
+        for step in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0] {
+            let frame = interpolated_frame(dx, dy, step);
+            assert!(
+                is_cursor_inside_macbar(cx, cy, frame, dx, dy, step > 0.0),
+                "cursor at pill center must stay inside at progress {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn screen_geometry_and_dock_position_are_valid() {
+        let geom = macos::primary_screen_geometry();
+        assert!(geom.width >= 800.0 && geom.height >= 600.0);
+        let screens = macos::all_screen_geometries();
+        assert!(!screens.is_empty());
+        let (dx, dy) = macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT);
+        assert!(dx >= geom.x);
+        assert!(dy >= geom.y);
+        if geom.notch_inset == 0.0 {
+            assert!(dy + PILL_HEIGHT <= geom.y + geom.menu_bar_height + 2.0);
+        }
+        let _ = macos::get_process_thermal_state();
+        let _ = macos::global_cursor_position();
+    }
+
+    #[test]
+    fn config_round_trips_json_including_opacity() {
+        let mut cfg = AppConfig::default();
+        cfg.opacity = 0.65;
+        let json = serde_json::to_string(&cfg).expect("serialize config");
+        let parsed: AppConfig = serde_json::from_str(&json).expect("deserialize config");
+        assert_eq!(parsed.theme, GlassTheme::Liquid);
+        assert_eq!(parsed.trigger_mode, TriggerMode::Hover);
+        assert!((parsed.opacity - 0.65).abs() < 1e-6);
+    }
+}
