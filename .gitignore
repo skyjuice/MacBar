@@ -1,6 +1,8 @@
 /target/
 /MacBar.app/
 /*.dmg
+/*.pkg
+/SHA256SUMS.txt
 .DS_Store
 *.swp
 *.swo

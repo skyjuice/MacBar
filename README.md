@@ -32,25 +32,39 @@ MacBar is a standalone ~2 MB native Rust macOS utility designed for developers w
 
 ## Installation
 
-### Option 1: Install to `/Applications` with Launch at Login (Recommended)
+### Option 1: Download & Double-Click Install from GitHub Releases (Easiest)
+
+Download the latest release from **[GitHub Releases](https://github.com/skyjuice/MacBar/releases/latest)**:
+
+- **Double-Click Installer (`.pkg`)** — Download `MacBar-v*.pkg`, double-click to install directly into `/Applications/MacBar.app` (launches automatically when finished).
+- **Drag-to-Applications (`.dmg`)** — Download `MacBar-v*.dmg`, double-click to open, and drag **MacBar** into **Applications**.
+- Once open, click **`At Login: On`** inside the HUD (or **Launch at Login** in the menu bar tray icon) so MacBar starts automatically after every Mac restart.
+
+> **First-Launch macOS Gatekeeper Note**: Because open-source builds are ad-hoc signed rather than notarized with a paid Apple Developer ID:
+> - **For `.pkg`**: Right-click (Control-click) the `.pkg` → **Open** → **Open**.
+> - **For `.dmg` / `.app`**: If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway**, or run once in Terminal:
+>   ```bash
+>   xattr -cr /Applications/MacBar.app
+>   ```
+
+### Option 2: Build & Install from Source (with Launch at Login)
 
 ```bash
-git clone https://github.com/kimi/MacBar.git
+git clone https://github.com/skyjuice/MacBar.git
 cd MacBar
 ./scripts/install.sh
 ```
 
 This builds the optimized release binary, bundles `MacBar.app` with its app icon, installs it to `/Applications/MacBar.app`, enables **Launch at Login**, and starts MacBar right away.
 
-### Option 2: Build a Drag-to-Applications `.dmg`
+### Option 3: Build Local `.dmg` / `.pkg` Installers
 
 ```bash
-./scripts/build_dmg.sh
+./scripts/build_dmg.sh   # Creates MacBar.dmg
+./scripts/build_pkg.sh   # Creates MacBar-v0.2.0-<arch>.pkg
 ```
 
-Generates `MacBar.dmg` in the project root. Open it and drag `MacBar.app` into `Applications`.
-
-### Option 3: Run Directly from Source
+### Option 4: Run Directly from Source
 
 ```bash
 cargo run --release
@@ -106,7 +120,8 @@ MacBar/
     ├── bundle_app.sh        # Builds signed MacBar.app with generated AppIcon.icns
     ├── install.sh           # Installs to /Applications and enables Launch at Login
     ├── uninstall.sh         # Cleanly removes app and LaunchAgent
-    └── build_dmg.sh         # Packages MacBar.dmg installer
+    ├── build_dmg.sh         # Packages MacBar.dmg drag-to-Applications image
+    └── build_pkg.sh         # Packages MacBar.pkg double-click macOS installer
 ```
 
 - **100% Local & Private**: MacBar makes **zero** outbound network requests, collects zero analytics, and never transmits system data anywhere.

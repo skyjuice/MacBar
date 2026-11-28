@@ -3,6 +3,7 @@ name = "macbar"
 version = "0.2.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/skyjuice/MacBar"
 description = "Native macOS Liquid Glass & Frosted Glass floating developer system monitor in Rust"
 keywords = ["macos", "system-monitor", "menu-bar", "liquid-glass", "developer-tools"]
 categories = ["os::macos-apis", "development-tools"]
