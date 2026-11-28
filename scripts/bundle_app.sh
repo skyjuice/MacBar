@@ -150,7 +150,18 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-# Ad-hoc sign the app bundle so macOS LaunchServices & Login Items treat it cleanly
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1 || true)"
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Signing $APP_DIR with Developer ID + Hardened Runtime (${SIGN_IDENTITY})..."
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR/Contents/MacOS/macbar"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
+else
+  # Ad-hoc sign the app bundle so macOS LaunchServices & Login Items treat it cleanly
+  codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+fi
 
 echo "Bundled $APP_DIR"
