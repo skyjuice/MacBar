@@ -76,7 +76,7 @@ This builds the optimized release binary, bundles `MacBar.app` with its app icon
 
 ```bash
 ./scripts/build_dmg.sh   # Creates MacBar.dmg
-./scripts/build_pkg.sh   # Creates MacBar-v0.2.2-<arch>.pkg
+./scripts/build_pkg.sh   # Creates MacBar-v0.2.3-<arch>.pkg
 ```
 
 ### Option 4: Run Directly from Source
@@ -152,7 +152,7 @@ MacBar is built by the same developer ([`skyjuice`](https://github.com/skyjuice)
 
 | App | Purpose | Status |
 | --- | --- | --- |
-| **[MacBar](https://github.com/skyjuice/MacBar)** | Native floating Liquid Glass developer system monitor & dev-ports HUD for the macOS top bar | Available (`v0.2.2`) |
+| **[MacBar](https://github.com/skyjuice/MacBar)** | Native floating Liquid Glass developer system monitor & dev-ports HUD for the macOS top bar | Available (`v0.2.3`) |
 | **[MacMouse](https://github.com/skyjuice/MacMouse)** | Native mouse configuration, 360° 3D button tester, custom shortcuts, DPI/polling control & MacBook Trackpad isolation | Available (`v0.1.0`) |
 | **MacKeys** | Native macOS keyboard remapping, layers, and shortcut productivity companion | Coming soon |
 

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::macos::WindowExtMacOS;
+use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS, WindowExtMacOS};
 use tao::window::WindowBuilder;
 use telemetry::TelemetryHub;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -229,7 +229,9 @@ fn main() {
     let mut cfg = AppConfig::load();
     let telemetry = TelemetryHub::start();
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    // Prevent tao from resetting NSApplication activation policy back to Regular (Dock icon) on launch!
+    event_loop.set_activation_policy(ActivationPolicy::Accessory);
     let proxy = event_loop.create_proxy();
 
     // Hide Dock icon and allow floating seamlessly over Fullscreen spaces
@@ -331,6 +333,8 @@ fn main() {
 
         match event {
             Event::NewEvents(StartCause::Init) => {
+                // Belt-and-suspenders: keep Dock icon hidden after NSApplication finishes launching
+                macos::configure_accessory_app();
                 // Create macOS NSStatusItem strictly AFTER NSApplication initializes in StartCause::Init
                 // and keep it owned inside this event loop closure so it NEVER vanishes!
                 if !automated_mode && tray_handles.is_none() {
