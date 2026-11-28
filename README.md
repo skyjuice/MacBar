@@ -4,6 +4,8 @@ A lightweight, native macOS floating developer system monitor written in **Rust*
 
 MacBar sits cleanly in the **center of your macOS top menu bar** (automatically notch-aware on MacBooks) — or **drag it anywhere** across single or multi-monitor setups. With a single hover or click, it smoothly cascades open like a waterfall to show real-time CPU, Memory, Storage, Network, Listening Dev Ports, and Top Processes that macOS does not ship in the bar by default.
 
+> **Part of the Mac Utility Suite by [`skyjuice`](https://github.com/skyjuice)** — engineered to run seamlessly alongside **[MacMouse](https://github.com/skyjuice/MacMouse)** (native mouse, 3D button tester & MacBook Trackpad utility) and upcoming **MacKeys** (native macOS keyboard utility).
+
 ---
 
 ## Screenshots
@@ -141,6 +143,20 @@ MacBar/
 ```
 
 - **100% Local & Private**: MacBar makes **zero** outbound network requests, collects zero analytics, and never transmits system data anywhere.
+
+---
+
+## Compatible Companion Apps (Mac Utility Suite)
+
+MacBar is built by the same developer ([`skyjuice`](https://github.com/skyjuice)) as part of a cohesive suite of lightweight, native **Rust** macOS utilities sharing the same **Liquid Glass & Frosted Glass** aesthetic, zero-Electron footprint, Menu Bar background mode, and native `SMAppService` Launch at Login:
+
+| App | Purpose | Status |
+| --- | --- | --- |
+| **[MacBar](https://github.com/skyjuice/MacBar)** | Native floating Liquid Glass developer system monitor & dev-ports HUD for the macOS top bar | Available (`v0.2.1`) |
+| **[MacMouse](https://github.com/skyjuice/MacMouse)** | Native mouse configuration, 360° 3D button tester, custom shortcuts, DPI/polling control & MacBook Trackpad isolation | Available (`v0.1.0`) |
+| **MacKeys** | Native macOS keyboard remapping, layers, and shortcut productivity companion | Coming soon |
+
+All apps in the suite run completely independently with isolated config files, separate bundle identifiers, and compatible Menu Bar icons so you can run them together with zero conflicts.
 
 ---
 
