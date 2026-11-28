@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT_DIR/MacBar.app"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n 1)"
 BIN_SRC="$ROOT_DIR/target/release/macbar"
 ICON_TMP="$ROOT_DIR/target/AppIcon.iconset"
 BASE_PNG="$ROOT_DIR/target/AppIcon_1024.png"
@@ -119,7 +120,7 @@ done
 /usr/bin/iconutil -c icns "$ICON_TMP" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 rm -rf "$ICON_TMP" "$BASE_PNG"
 
-cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+cat > "$APP_DIR/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -131,9 +132,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundleIdentifier</key>
   <string>dev.macbar.app</string>
   <key>CFBundleVersion</key>
-  <string>0.2.1</string>
+  <string>${VERSION}</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.2.1</string>
+  <string>${VERSION}</string>
   <key>CFBundleExecutable</key>
   <string>macbar</string>
   <key>CFBundleIconFile</key>

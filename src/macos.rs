@@ -4,14 +4,17 @@ use crate::config::{GlassTheme, GlassTone};
 use crate::telemetry::power::ThermalState;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel, Encode, Encoding};
-use std::ffi::{c_double, c_long, c_void};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::ffi::{c_char, c_double, c_long, c_void};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Once;
 
 static WRY_PARENT_PTR: AtomicUsize = AtomicUsize::new(0);
 static WK_WEBVIEW_PTR: AtomicUsize = AtomicUsize::new(0);
 static GLASS_VIEW_PTR: AtomicUsize = AtomicUsize::new(0);
 static VISUAL_EFFECT_PTR: AtomicUsize = AtomicUsize::new(0);
 static USING_NATIVE_GLASS: AtomicBool = AtomicBool::new(false);
+static DISPLAY_WAKE_GENERATION: AtomicU64 = AtomicU64::new(0);
+static WAKE_OBSERVER_INIT: Once = Once::new();
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default)]
@@ -74,6 +77,122 @@ extern "C" {
     fn CFRelease(cf: *const c_void);
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> CGRect;
+    fn CGDisplayRegisterReconfigurationCallback(
+        callback: extern "C" fn(u32, u32, *mut c_void),
+        user_info: *mut c_void,
+    ) -> i32;
+}
+
+extern "C" {
+    fn objc_allocateClassPair(
+        superclass: *const AnyClass,
+        name: *const c_char,
+        extra_bytes: usize,
+    ) -> *mut AnyClass;
+    fn objc_registerClassPair(cls: *mut AnyClass);
+    fn class_addMethod(
+        cls: *mut AnyClass,
+        name: objc2::runtime::Sel,
+        imp: extern "C" fn(*mut AnyObject, objc2::runtime::Sel, *mut AnyObject),
+        types: *const c_char,
+    ) -> Bool;
+}
+
+extern "C" fn on_display_reconfig(_display: u32, _flags: u32, _user_info: *mut c_void) {
+    DISPLAY_WAKE_GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn on_system_wake_notification(
+    _this: *mut AnyObject,
+    _cmd: objc2::runtime::Sel,
+    _notification: *mut AnyObject,
+) {
+    DISPLAY_WAKE_GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Registers native macOS observers for system wake, display wake, screen unlock,
+/// active Space changes, and display reconfiguration so MacBar restores its exact
+/// position after sleep or monitor reconnect.
+pub fn install_display_and_wake_observers() {
+    WAKE_OBSERVER_INIT.call_once(|| unsafe {
+        let _ = CGDisplayRegisterReconfigurationCallback(on_display_reconfig, std::ptr::null_mut());
+
+        let obs_cls: *const AnyClass = if let Some(existing) = AnyClass::get("MacBarWakeObserver") {
+            existing as *const AnyClass
+        } else {
+            let new_cls = objc_allocateClassPair(
+                class!(NSObject),
+                c"MacBarWakeObserver".as_ptr(),
+                0,
+            );
+            if new_cls.is_null() {
+                return;
+            }
+            let _ = class_addMethod(
+                new_cls,
+                sel!(onSystemWakeNotification:),
+                on_system_wake_notification,
+                c"v@:@".as_ptr(),
+            );
+            objc_registerClassPair(new_cls);
+            new_cls as *const AnyClass
+        };
+
+        let alloc: *mut AnyObject = msg_send![obs_cls, alloc];
+        let observer: *mut AnyObject = msg_send![alloc, init];
+        if observer.is_null() {
+            return;
+        }
+        // Intentionally retained for process lifetime as notification observer.
+        let _: *mut AnyObject = msg_send![observer, retain];
+
+        let nil_obj: *mut AnyObject = std::ptr::null_mut();
+
+        // 1. NSWorkspace notifications: system wake, screen wake, screen unlock, Space switch
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if !workspace.is_null() {
+            let ws_nc: *mut AnyObject = msg_send![workspace, notificationCenter];
+            if !ws_nc.is_null() {
+                for name in [
+                    "NSWorkspaceDidWakeNotification",
+                    "NSWorkspaceScreensDidWakeNotification",
+                    "NSWorkspaceSessionDidBecomeActiveNotification",
+                    "NSWorkspaceActiveSpaceDidChangeNotification",
+                ] {
+                    let ns_name = nsstring_from_str(name);
+                    if !ns_name.is_null() {
+                        let _: () = msg_send![
+                            ws_nc,
+                            addObserver: observer,
+                            selector: sel!(onSystemWakeNotification:),
+                            name: ns_name,
+                            object: nil_obj
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 2. NSApplication screen parameters change (monitor resolution, menu bar, dock/display topology)
+        let default_nc: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        if !default_nc.is_null() {
+            let ns_name = nsstring_from_str("NSApplicationDidChangeScreenParametersNotification");
+            if !ns_name.is_null() {
+                let _: () = msg_send![
+                    default_nc,
+                    addObserver: observer,
+                    selector: sel!(onSystemWakeNotification:),
+                    name: ns_name,
+                    object: nil_obj
+                ];
+            }
+        }
+    });
+}
+
+/// Monotonic generation counter incremented whenever macOS wakes, unlocks, or changes displays.
+pub fn display_wake_generation() -> u64 {
+    DISPLAY_WAKE_GENERATION.load(Ordering::SeqCst)
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -131,12 +250,26 @@ pub fn screen_geometry_for_point(px: f64, py: f64) -> ScreenGeometry {
         .unwrap_or_else(primary_screen_geometry)
 }
 
+/// Returns the primary display height in AppKit logical points (consistent across NSScreen & CG).
+unsafe fn primary_screen_height() -> f64 {
+    let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+    if !screens.is_null() {
+        let primary: *mut AnyObject = msg_send![screens, firstObject];
+        if !primary.is_null() {
+            let frame: CGRect = msg_send![primary, frame];
+            if frame.size.height > 200.0 {
+                return frame.size.height;
+            }
+        }
+    }
+    CGDisplayBounds(CGMainDisplayID()).size.height.max(600.0)
+}
+
 /// Returns geometries of all connected macOS displays in top-left origin logical points.
 pub fn all_screen_geometries() -> Vec<ScreenGeometry> {
     let mut result = Vec::new();
     unsafe {
-        let primary_bounds = CGDisplayBounds(CGMainDisplayID());
-        let primary_h = primary_bounds.size.height.max(600.0);
+        let primary_h = primary_screen_height();
 
         let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
         if !screens.is_null() {
@@ -185,6 +318,10 @@ pub fn all_screen_geometries() -> Vec<ScreenGeometry> {
 pub fn primary_screen_geometry() -> ScreenGeometry {
     unsafe {
         let bounds = CGDisplayBounds(CGMainDisplayID());
+        let mut x = bounds.origin.x;
+        let mut y = bounds.origin.y;
+        let mut width = bounds.size.width.max(800.0);
+        let mut height = bounds.size.height.max(600.0);
         let mut notch_inset = 0.0_f64;
         let mut menu_bar_height = 25.0_f64;
 
@@ -194,6 +331,12 @@ pub fn primary_screen_geometry() -> ScreenGeometry {
             if !primary.is_null() {
                 let frame: CGRect = msg_send![primary, frame];
                 let visible: CGRect = msg_send![primary, visibleFrame];
+                if frame.size.width >= 320.0 && frame.size.height >= 240.0 {
+                    x = frame.origin.x;
+                    y = 0.0;
+                    width = frame.size.width;
+                    height = frame.size.height;
+                }
                 let top_bar = (frame.origin.y + frame.size.height)
                     - (visible.origin.y + visible.size.height);
                 if top_bar > 0.0 && top_bar < 80.0 {
@@ -210,10 +353,10 @@ pub fn primary_screen_geometry() -> ScreenGeometry {
         }
 
         ScreenGeometry {
-            x: bounds.origin.x,
-            y: bounds.origin.y,
-            width: bounds.size.width.max(800.0),
-            height: bounds.size.height.max(600.0),
+            x,
+            y,
+            width,
+            height,
             notch_inset,
             menu_bar_height,
         }
@@ -511,6 +654,8 @@ pub fn update_window_chrome(
 }
 
 /// Repositions and resizes the NSWindow in top-left screen logical coordinates in one atomic frame update.
+/// If macOS AppKit's `constrainFrameRect:toScreen:` clamps a menu-bar-overlapping window downward,
+/// immediately overrides the origin with `setFrameOrigin:` (which does not clamp out of the menu bar).
 pub fn set_window_frame_top_left(
     ns_window_ptr: *mut c_void,
     x: f64,
@@ -524,8 +669,8 @@ pub fn set_window_frame_top_left(
     }
     unsafe {
         let win = ns_window_ptr as *mut AnyObject;
-        let primary = CGDisplayBounds(CGMainDisplayID());
-        let appkit_y = primary.size.height - (y + height);
+        let primary_h = primary_screen_height();
+        let appkit_y = primary_h - (y + height);
         let frame = CGRect {
             origin: CGPoint { x, y: appkit_y },
             size: CGSize { width, height },
@@ -536,7 +681,35 @@ pub fn set_window_frame_top_left(
             display: Bool::YES,
             animate: Bool::new(animate)
         ];
+        if !animate {
+            let actual: CGRect = msg_send![win, frame];
+            if (actual.origin.x - x).abs() > 0.5 || (actual.origin.y - appkit_y).abs() > 0.5 {
+                let _: () = msg_send![win, setLevel: 25 as c_long];
+                let _: () = msg_send![win, setFrameOrigin: CGPoint { x, y: appkit_y }];
+            }
+        }
     }
+}
+
+/// Re-asserts NSStatusWindowLevel + floating collection behavior and restores the exact top-left frame
+/// after macOS sleep, lock-screen unlock, Space switch, or display reconfiguration.
+pub fn reassert_window_level_and_frame(
+    ns_window_ptr: *mut c_void,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) {
+    if ns_window_ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let win = ns_window_ptr as *mut AnyObject;
+        let _: () = msg_send![win, setLevel: 25 as c_long];
+        let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+        let _: () = msg_send![win, setCollectionBehavior: behavior];
+    }
+    set_window_frame_top_left(ns_window_ptr, x, y, width, height, false);
 }
 
 /// Reads the current window frame in top-left origin logical coordinates.
@@ -547,8 +720,8 @@ pub fn get_window_frame_top_left(ns_window_ptr: *mut c_void) -> (f64, f64, f64, 
     unsafe {
         let win = ns_window_ptr as *mut AnyObject;
         let frame: CGRect = msg_send![win, frame];
-        let primary = CGDisplayBounds(CGMainDisplayID());
-        let top_left_y = primary.size.height - (frame.origin.y + frame.size.height);
+        let primary_h = primary_screen_height();
+        let top_left_y = primary_h - (frame.origin.y + frame.size.height);
         (frame.origin.x, top_left_y, frame.size.width, frame.size.height)
     }
 }

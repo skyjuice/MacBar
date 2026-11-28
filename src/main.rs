@@ -234,15 +234,10 @@ fn main() {
 
     // Hide Dock icon and allow floating seamlessly over Fullscreen spaces
     macos::configure_accessory_app();
+    macos::install_display_and_wake_observers();
 
     // Determine initial pill position (top-center docked or saved custom coordinates)
-    let (init_x, init_y) = if cfg.docked_top_center {
-        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
-    } else if let (Some(cx), Some(cy)) = (cfg.custom_x, cfg.custom_y) {
-        clamp_pill_to_screen(cx, cy)
-    } else {
-        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
-    };
+    let (init_x, init_y) = desired_pill_position(&cfg);
 
     let window = WindowBuilder::new()
         .with_title("MacBar")
@@ -317,6 +312,9 @@ fn main() {
     }
 
     let mut last_telemetry_push = Instant::now() - Duration::from_secs(5);
+    let mut last_position_check = Instant::now();
+    let mut last_wake_gen = macos::display_wake_generation();
+    let mut wake_settle_until: Option<Instant> = None;
     let mut webview_ready = false;
     let started_at = Instant::now();
     let mut self_test_stage: u8 = 0;
@@ -344,6 +342,18 @@ fn main() {
                     if let Some(ref th) = tray_handles {
                         th.sync_pill_title(cfg.pill_hidden, None);
                     }
+                }
+            }
+
+            Event::WindowEvent {
+                event: WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } => {
+                // If macOS WindowServer shifts the window (e.g. after sleep, lock screen, or monitor wake)
+                // while the user is NOT dragging or morphing, schedule immediate self-healing restore.
+                if !cfg.pill_hidden && state.drag.is_none() && state.anim.is_none() {
+                    wake_settle_until = Some(Instant::now() + Duration::from_secs(2));
+                    last_position_check = Instant::now() - Duration::from_secs(1);
                 }
             }
 
@@ -568,6 +578,7 @@ fn main() {
                         );
                     }
                     if show {
+                        reconcile_window_position(ns_window_ptr, &cfg, &mut state);
                         refresh_chrome(ns_window_ptr, &cfg, &state);
                     }
                     push_config(&webview, &cfg, state.expanded);
@@ -696,6 +707,32 @@ fn main() {
             Event::MainEventsCleared => {
                 // 0. Step the smooth 120Hz waterfall morph animation
                 step_morph_animation(ns_window_ptr, &webview, &cfg, &mut state);
+
+                // 0b. Post-sleep / lock-screen / monitor-reconnect position self-healing guard!
+                // macOS WindowServer often pushes NSStatusWindowLevel windows downward out of the menu bar
+                // when waking from sleep, returning from Lock Screen, or reconnecting HDMI/DisplayPort displays.
+                if !automated_mode && !cfg.pill_hidden && state.drag.is_none() && state.anim.is_none() {
+                    let cur_wake_gen = macos::display_wake_generation();
+                    let woke = cur_wake_gen != last_wake_gen;
+                    if woke {
+                        last_wake_gen = cur_wake_gen;
+                        // Re-verify repeatedly over the next 3 seconds as displays & WindowServer settle.
+                        wake_settle_until = Some(Instant::now() + Duration::from_secs(3));
+                    }
+                    let settling = wake_settle_until.is_some_and(|until| Instant::now() < until);
+                    if !settling {
+                        wake_settle_until = None;
+                    }
+                    let check_interval = if settling {
+                        Duration::from_millis(200)
+                    } else {
+                        Duration::from_millis(900)
+                    };
+                    if woke || last_position_check.elapsed() >= check_interval {
+                        reconcile_window_position(ns_window_ptr, &cfg, &mut state);
+                        last_position_check = Instant::now();
+                    }
+                }
 
                 // Showcase screenshot capture mode (`--screenshots <dir>`) for public README docs
                 if let Some(ref out_dir) = screenshots_dir {
@@ -1091,6 +1128,48 @@ fn refresh_chrome(ns_window_ptr: *mut std::ffi::c_void, cfg: &AppConfig, state: 
     );
 }
 
+fn desired_pill_position(cfg: &AppConfig) -> (f64, f64) {
+    if cfg.docked_top_center {
+        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
+    } else if let (Some(cx), Some(cy)) = (cfg.custom_x, cfg.custom_y) {
+        clamp_pill_to_screen(cx, cy)
+    } else {
+        macos::docked_top_center_position(PILL_WIDTH, PILL_HEIGHT)
+    }
+}
+
+fn frame_drifted(actual: (f64, f64, f64, f64), expected: (f64, f64, f64, f64)) -> bool {
+    (actual.0 - expected.0).abs() > 1.0
+        || (actual.1 - expected.1).abs() > 1.0
+        || (actual.2 - expected.2).abs() > 1.0
+        || (actual.3 - expected.3).abs() > 1.0
+}
+
+/// Restores MacBar to its exact docked or saved custom position if macOS shifted it
+/// (e.g. after sleep, lock screen, Space switch, or external display reconnect).
+fn reconcile_window_position(
+    ns_window_ptr: *mut std::ffi::c_void,
+    cfg: &AppConfig,
+    state: &mut WindowState,
+) {
+    let (target_x, target_y) = desired_pill_position(cfg);
+    let expected = interpolated_frame(target_x, target_y, state.morph_progress);
+    let actual = macos::get_window_frame_top_left(ns_window_ptr);
+
+    let anchor_changed = (state.pill_x - target_x).abs() > 1.0 || (state.pill_y - target_y).abs() > 1.0;
+    if anchor_changed || frame_drifted(actual, expected) {
+        state.pill_x = target_x;
+        state.pill_y = target_y;
+        macos::reassert_window_level_and_frame(
+            ns_window_ptr,
+            expected.0,
+            expected.1,
+            expected.2,
+            expected.3,
+        );
+    }
+}
+
 fn clamp_pill_to_screen(x: f64, y: f64) -> (f64, f64) {
     let geom = macos::screen_geometry_for_point(x + PILL_WIDTH / 2.0, y + PILL_HEIGHT / 2.0);
     let min_x = geom.x + 8.0;
@@ -1404,5 +1483,23 @@ mod tests {
         assert!((parsed.opacity - 0.65).abs() < 1e-6);
         assert!(!parsed.keep_running_in_menubar);
         assert!(parsed.pill_hidden);
+    }
+
+    #[test]
+    fn post_sleep_drift_detection_and_desired_position_restore() {
+        let expected = (1104.0, 3.0, PILL_WIDTH, PILL_HEIGHT);
+        assert!(!frame_drifted((1104.0, 3.0, PILL_WIDTH, PILL_HEIGHT), expected));
+        assert!(!frame_drifted((1104.5, 3.4, PILL_WIDTH, PILL_HEIGHT), expected));
+        // Even a 4px or 27px downward shift after macOS sleep/wake triggers immediate restore
+        assert!(frame_drifted((1104.0, 7.0, PILL_WIDTH, PILL_HEIGHT), expected));
+        assert!(frame_drifted((1104.0, 30.0, PILL_WIDTH, PILL_HEIGHT), expected));
+        assert!(frame_drifted((1050.0, 3.0, PILL_WIDTH, PILL_HEIGHT), expected));
+
+        let mut custom_cfg = AppConfig::default();
+        custom_cfg.docked_top_center = false;
+        custom_cfg.custom_x = Some(240.0);
+        custom_cfg.custom_y = Some(120.0);
+        let (rx, ry) = desired_pill_position(&custom_cfg);
+        assert!((rx - 240.0).abs() < 1.0 && (ry - 120.0).abs() < 1.0);
     }
 }
